@@ -237,3 +237,66 @@ test('heartbeat concurrente no deshace una jugada ni revierte su versión',async
   assert.equal((await room.req('host')).body.game.version,1);
  }
 });
+
+test('las partidas sin temporizador detectan desconexión real sin eliminar la mano',async()=>{
+ const fx=fixture();
+ await fx.create();await fx.join('rival','Rival');
+ await fx.req('host','start',{});
+ const before=await fx.storage.get('room');
+ const cards=structuredClone(before.game.game.hands.rival);
+ const rival=before.players.find(p=>p.uid==='rival');
+ rival.lastSeenAt=Date.now()-40000;rival.connected=true;
+ await fx.storage.put('room',before);
+ await fx.server.alarm();
+ const after=await fx.storage.get('room');
+ assert.equal(after.players.find(p=>p.uid==='rival').connected,false);
+ assert.equal(after.game.players.find(p=>p.uid==='rival').connected,false);
+ assert.deepEqual(after.game.game.hands.rival,cards);
+ assert.equal(after.status,'playing');
+ const request=await fx.req('new-device','reentry-request',{name:'Rival'});
+ assert.equal(request.status,200);
+ const approval=await fx.req('host','reentry-resolve',{requesterUid:'new-device',accept:true});
+ assert.equal(approval.status,200);
+ assert.deepEqual((await fx.req('new-device')).body.game.hand,cards);
+});
+test('revanchas: sin solicitudes expiran 10 minutos después del final, nunca 48 horas',async()=>{
+ const fx=fixture();await fx.create();await fx.join('b','Rival');await fx.req('host','start',{});
+ const before=await fx.storage.get('room');
+ before.status='finished';before.game.status='finished';
+ before.finishedAt=Date.now()-11*60*1000;
+ await fx.storage.put('room',before);
+ await fx.server.alarm();
+ assert.equal(await fx.storage.get('room'),null);
+ assert.equal((await fx.req('host')).status,404);
+});
+test('revancha: primera solicitud mantiene una ventana única de diez minutos',async()=>{
+ const fx=fixture();await fx.create();await fx.join('b','Rival');await fx.req('host','start',{});
+ const before=await fx.storage.get('room');
+ before.status='finished';before.game.status='finished';
+ before.finishedAt=Date.now()-2*60*1000;
+ await fx.storage.put('room',before);
+ await fx.req('host','rematch-request',{});
+ const first=(await fx.storage.get('room')).rematch.firstAt;
+ await fx.req('host','rematch-request',{});
+ assert.equal((await fx.storage.get('room')).rematch.firstAt,first);
+ const deadline=await fx.storage.get('alarm');
+ assert.equal(deadline,first+10*60*1000);
+});
+test('sala en juego caduca y borra toda la información pasadas las 48 horas',async()=>{
+ const fx=fixture();await fx.create();await fx.join('b','Rival');await fx.req('host','start',{});
+ const before=await fx.storage.get('room');
+ before.createdAt=Date.now()-49*60*60*1000;
+ await fx.storage.put('room',before);
+ await fx.server.alarm();
+ assert.equal(await fx.storage.get('room'),null);
+ assert.equal((await fx.req('host')).status,404);
+});
+test('las salas con juego sin temporizador siguen programando alarma de presencia',async()=>{
+ const fx=fixture();await fx.create();await fx.join('b','Rival');await fx.req('host','start',{});
+ const stored=await fx.storage.get('room');
+ assert.equal(stored.turnMs,0);
+ const alarm=await fx.storage.get('alarm');
+ assert.ok(Number.isFinite(alarm));
+ assert.ok(alarm>stored.createdAt);
+ assert.ok(alarm<=Date.now()+31000);
+});
