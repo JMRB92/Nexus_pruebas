@@ -1,0 +1,19 @@
+name: Motor autoritativo aislado — NEXUS pruebas
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - authority/**
+      - .github/workflows/authority-engine.yml
+permissions:
+  contents: read
+jobs:
+  verify-authority:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar módulos seguros
+        run: |
+          node --check authority/game-engine.mjs
+          node --test authority/*.test.mjs
