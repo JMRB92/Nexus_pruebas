@@ -128,10 +128,27 @@ function canStart(room,now){
   return false;
 }
 async function parseBody(request){
+  const maxBytes=10000;
   const length=Number(request.headers.get('content-length')||0);
-  if(length>10000)error('Solicitud demasiado grande',413);
+  if(!Number.isFinite(length)||length<0||length>maxBytes)
+    error('Solicitud demasiado grande',413);
   let value;
-  try{value=await request.json()}catch(_){error('Datos de solicitud inválidos')}
+  try{
+    if(!request.body)error('Datos de solicitud inválidos');
+    // La cabecera Content-Length puede faltar o ser falsa: limitar los bytes
+    // efectivamente leídos del flujo antes de interpretar el JSON.
+    const reader=request.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+    let bytes=0,raw='';
+    while(true){
+      const chunk=await reader.read();
+      if(chunk.done)break;
+      bytes+=chunk.value.byteLength;
+      if(bytes>maxBytes){await reader.cancel();error('Solicitud demasiado grande',413)}
+      raw+=decoder.decode(chunk.value,{stream:true});
+    }
+    raw+=decoder.decode();
+    value=JSON.parse(raw);
+  }catch(e){if(e.status===413)throw e;error('Datos de solicitud inválidos')}
   if(!value||typeof value!=='object'||Array.isArray(value))error('Datos de solicitud inválidos');
   return value;
 }

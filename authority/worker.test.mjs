@@ -141,3 +141,15 @@ test('las opciones de sala no admiten puntuaciones ni tiempos alterados',async()
   assert.equal(await r.ctx.storage.get('room'),undefined);
  }
 });
+
+test('POST demasiado grande se rechaza incluso sin Content-Length fiable',async()=>{
+ const r=room();
+ const forged=new Request('https://nexus-authority.example/rooms/ABC234/create',{
+  method:'POST',headers:{'x-nexus-verified-uid':'attacker','Content-Type':'application/json',
+    'content-length':'0'},
+  body:JSON.stringify({name:'Host',mode:'privada',filler:'x'.repeat(15000)})
+ });
+ const response=await r.fetch(forged);
+ assert.equal(response.status,413);
+ assert.equal(await r.ctx.storage.get('room'),undefined);
+});
