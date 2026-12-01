@@ -26,7 +26,7 @@ test('Sombra 02 y Kaelen 18 se salvan descartando y robando cuando hay mazo',()=
   const s=fresh('91','14',id,'31');
   const before=s.game.deck.length;
   const next=play(s,'91',{targetUid:'B'});
-  assert.equal(next.game.hands.B.length,1,'Defensa '+id);
+  assert.equal(next.game.hands.B.length,2,'La defensa repone y el siguiente turno roba automáticamente: '+id);
   assert.notEqual(next.game.hands.B[0],id);
   assert.equal(next.game.deck.length,before-2); // robo de escudo y siguiente turno
   assert.ok(next.game.playedCards.some(p=>p.uid==='B'&&p.cardId===id));
@@ -112,7 +112,7 @@ test('Bahamut 91 pierde ante Malikor, no elimina a Lyanna y Kaelen se defiende',
  assert.equal(play(queen,'91',{targetUid:'B'}).game.hands.B[0],'81');
  const shield=fresh('91','14','18');
  const guarded=play(shield,'91',{targetUid:'B'});
- assert.equal(guarded.game.hands.B.length,1);
+ assert.equal(guarded.game.hands.B.length,2);
  assert.notEqual(guarded.game.hands.B[0],'18');
 });
 test('todos protegidos: carta dirigida se descarta sin acceder a una mano rival',()=>{
