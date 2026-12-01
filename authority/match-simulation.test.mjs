@@ -130,7 +130,7 @@ test('Kaelen (18) es defensa pasiva; jugarlo no permite adivinar cartas',async()
  const updated=applyGameAction(s,actor,{
   type:'play',expectedVersion:0,cardId:'18'
  },random,1100);
- assert.equal(updated.game.hands[other].length,1);
+ assert.equal(updated.game.hands[other].length,2); // el rival roba su segunda carta al pasarle el turno
  assert.ok(updated.game.playedCards.some(p=>p.uid===actor&&p.cardId==='18'));
  const legacy=await import('node:fs').then(fs=>fs.readFileSync('app.js','utf8'));
  assert.ok(legacy.includes("if(id==='02'||id==='18')"));
