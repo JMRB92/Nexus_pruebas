@@ -1,6 +1,9 @@
 name: Desplegar servidor seguro NEXUS — SOLO pruebas (manual)
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - .github/NEXUS_STAGING_RELEASE
 permissions:
   contents: read
   actions: write
