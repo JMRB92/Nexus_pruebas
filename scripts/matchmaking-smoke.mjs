@@ -104,6 +104,28 @@ try{
         assert(!Core.publicShouldStart(secured,deadline),'No debe iniciarse sin rivales conectados');
       }
     }
+    if(mode==='rapida'){
+      console.log('AUDITORÍA LOBBY: expulsión de desconectado y nueva incorporación');
+      const deadlineBefore=Core.publicMatchDeadline((await db(code,'',a)).data);
+      await db(code,'jugadores/'+b.uid,b,{method:'PATCH',
+        body:{conectado:false,desconectadoEn:Date.now()-21000}});
+      const offline=(await db(code,'',a)).data;
+      assert(offline.jugadores[b.uid].conectado===false,'No se registró la desconexión');
+      await db(code,'jugadores/'+b.uid,a,{method:'DELETE'});
+      await db(code,'asientos/2',a,{method:'DELETE'});
+      await db(code,'nombresReservados/'+key(nameB),a,{method:'DELETE'});
+      const removed=(await db(code,'',a)).data;
+      assert(!removed.jugadores[b.uid],'El anfitrión no pudo liberar la plaza');
+      await db(code,'asientos/2',b,{method:'PUT',body:{uid:b.uid,creadaEn:timestamp}});
+      await db(code,'nombresReservados/'+key(nameB),b,{method:'PUT',body:{uid:b.uid,creadaEn:timestamp}});
+      await db(code,'jugadores/'+b.uid,b,{method:'PUT',
+        body:{uid:b.uid,nombre:nameB,conectado:true,slot:'2',unidoEn:timestamp}});
+      const rejoined=(await db(code,'',a)).data;
+      assert(Object.keys(rejoined.jugadores||{}).length===2,'El rival no pudo reincorporarse');
+      assert(Core.publicMatchDeadline(rejoined)===deadlineBefore,
+        'La reconexión modificó la cuenta atrás original');
+      console.log('OK: limpieza, regreso del rival y cuenta atrás fija');
+    }
     console.log('8/8 Iniciando la partida con dos usuarios');
     const beforeStart=await db(code,'',a,{etag:true});
     const live=beforeStart.data;
