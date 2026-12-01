@@ -122,7 +122,7 @@ test('las elecciones no autorizadas no mutan el estado original',()=>{
  assert.deepEqual(state,first);
 });
 
-test('Kaelen (18) es defensa pasiva; jugarlo no permite adivinar cartas',()=>{
+test('Kaelen (18) es defensa pasiva; jugarlo no permite adivinar cartas',async()=>{
  const s=createMatch(users(2),{targetPoints:4,turnMs:60000},random,1000);
  const actor=s.game.turnUid,other=s.players.find(p=>p.uid!==actor).uid;
  s.game.hands[actor]=['18','41'];
