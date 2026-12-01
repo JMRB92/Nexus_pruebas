@@ -212,3 +212,43 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
 @media (max-height:450px){
   .turn-action-bar{max-height:43dvh;overflow-y:auto;overscroll-behavior:contain}
 }
+
+/* NEXUS v1.16: turno propio inequívoco, azul separado del verde de protección.
+   Sin botones flotantes de robo/continuación; el estado queda dentro de la mano. */
+#panel-mi-mano.hand-panel{
+  transition:background .22s ease,border-color .22s ease,box-shadow .22s ease;
+}
+#panel-mi-mano.hand-panel.is-my-turn{
+  background:linear-gradient(135deg,#102e50 0%,#102139 62%,#1a1b22 100%);
+  border:2px solid #49a7ff;
+  padding:23px;
+  box-shadow:0 0 0 3px #187acb35,0 0 28px #2b9efb36;
+}
+#panel-mi-mano.is-my-turn .hand-heading h3,
+#panel-mi-mano.is-my-turn .hand-action-status strong{color:#d7f0ff}
+#panel-mi-mano.is-my-turn .turn-indicator{
+  background:#155b9c;border-color:#84d2ff;color:#fff;
+  box-shadow:0 0 0 2px #4ba9e72b;
+  animation:nexus-your-turn 2.2s ease-in-out infinite;
+}
+#panel-mi-mano .hand-action-status{
+  padding:11px 13px;margin-top:13px;border-radius:9px;
+  border:1px solid #4d4235;background:#141311;
+}
+#panel-mi-mano.is-my-turn .hand-action-status{
+  border-color:#4b9bda;background:#0d2843;
+}
+#panel-mi-mano .hand-action-status strong{font-size:14px}
+#panel-mi-mano .hand-action-status small{font-size:12px}
+#panel-mi-mano.is-my-turn .hand-action-status small{color:#e1f3ff}
+@keyframes nexus-your-turn {
+  0%,100%{box-shadow:0 0 0 2px #4ba9e72b}
+  50%{box-shadow:0 0 0 6px #49a7ff40,0 0 17px #49a7ff55}
+}
+#pantalla-juego{padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
+.message-toast{bottom:calc(18px + env(safe-area-inset-bottom,0px))}
+@media(max-width:600px){
+  #panel-mi-mano.hand-panel.is-my-turn{padding:17px}
+  #pantalla-juego{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+  .message-toast{bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+}

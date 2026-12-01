@@ -1,4 +1,4 @@
-/* NEXUS v1.15 — edición final candidata, sincronización y seguridad defensiva.
+/* NEXUS v1.16 — robo automático, turnos fluidos, sincronización y seguridad defensiva.
    Firebase Spark + GitHub Pages. La lógica del navegador NO es antifraude total. */
 (() => {
   "use strict";
@@ -48,7 +48,8 @@
   const Core = window.NexusCore;
   const ROOM_TTL_MS=Core.ROOM_TTL_MS, REMATCH_MS=Core.REMATCH_MS;
   const ROOM_LIMIT=3, CREATE_COOLDOWN_MS=20000;
-  let serverOffset=0, closingRoom=false;
+  let serverOffset=0, closingRoom=false, autoDrawInFlight=false;
+  let completedTurnKey='', completedTurnFirstSeen=0, completedTurnLastAttempt=0;
   const indexedFinals = new Set();
   const serverNow=()=>Date.now()+serverOffset;
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -82,8 +83,9 @@
     document.documentElement.dataset.motion=motionPref?'reduce':'normal';
     ['btn-animaciones-inicio','btn-animaciones-juego'].forEach(id=>{
       const button=$(id);if(!button)return;
-      button.textContent=motionPref?'Activar animaciones':'Reducir animaciones';
-      button.setAttribute('aria-pressed',String(motionPref));
+      button.textContent=motionPref?'Animaciones desactivadas':'Animaciones activadas';
+      button.title='Controla las transiciones de cartas, avisos e indicador de turno. No afecta a las habilidades ni a las reglas.';
+      button.setAttribute('aria-pressed',String(!motionPref));
     });
   }
   function toggleMotion(){
@@ -934,6 +936,7 @@
         const first=participants[Core.integerBelow(participants.length)];
         const game={ronda:1,mazo:deck,manos:hands,puntos:scores,turnoUid:first.uid,cartaRobada:false,cartaJugada:false,jugadas:[],historial:[],eliminados:{},cartaQuemada:burned,temporizadorActivo:!!data.temporizadorActivo,tiempoRestanteMs:120000,turnoStartedAt:serverNow(),partidaPausada:false,estado:'jugando',version:0};
         addHistoryEntry(game,`Nueva partida. Empieza ${first.nombre}.`);
+        if(!Core.beginTurn(game))throw new Error('No se pudo repartir la segunda carta inicial.');
         // Eliminamos índices transitorios de quienes no aceptaron la revancha;
         // no conservar reservas, nombres ni solicitudes de la partida anterior.
         const accepted=new Set(participants.map(p=>p.uid));
@@ -1040,7 +1043,9 @@
           if(g&&g.turnoUid===oldUid){
             const alive=Object.values(data.jugadores||{}).filter(p=>p.uid!==oldUid&&(g.manos?.[p.uid]||[]).length);
             if(alive.length){g.turnoUid=alive[0].uid;g.cartaRobada=false;g.cartaJugada=false;
-              if(g.temporizadorActivo){g.tiempoRestanteMs=120000;g.turnoStartedAt=serverNow();}}
+              if(g.temporizadorActivo){g.tiempoRestanteMs=120000;g.turnoStartedAt=serverNow();}
+              Core.beginTurn(g);
+            }
           }
           if(g)addHistoryEntry(g,`${request.nombre} ha sido eliminado por el anfitrión.`,'warning');
           request.estado='rechazada';
@@ -1105,6 +1110,8 @@
     const offline=temporarilyOffline();
     updateTimerUI(game);renderFinalRanking(game);renderReentryControls();renderZevranReaction(game);renderHostTakeover();
     const currentPlayer=room.jugadores?.[game.turnoUid];
+    $('panel-mi-mano')?.classList.toggle('is-my-turn',
+      game.estado==='jugando' && game.turnoUid===user?.uid && !expired);
     const turnLabel=$('indicador-turno');if(turnLabel)turnLabel.textContent=game.estado==='finalizada'?'Partida finalizada':(game.turnoUid===user?.uid?'TU TURNO':`Turno de ${currentPlayer?.nombre||'otro jugador'}`);
     $('numero-ronda').textContent=game.ronda||1;
     $('cartas-restantes').textContent=(game.mazo||[]).length;
@@ -1150,10 +1157,13 @@
     if(game.reaccionZevran){$('evento-visual')?.classList.add('hidden');lastVisualEvent=game.eventoVisual?.id;}
     else if(game.estado!=='finalizada')showSharedEvent(game);
     const myTurn=game.turnoUid===user?.uid&&!game.partidaPausada&&!expired&&!offline;
-    $('btn-robar').disabled=!myTurn||!!game.cartaRobada||!!game.cartaJugada||!!game.reaccionZevran;
-    const reactionForMe=game.reaccionZevran?.defensorUid===user?.uid;
-    $('btn-pasar').textContent=reactionForMe?'Responder Zevran':'Continuar turno';
-    $('btn-pasar').disabled=game.reaccionZevran?!reactionForMe||zevranReplyBusy:(!myTurn||!game.cartaJugada||endTurnBusy||playCardBusy);
+    // Compatibilidad: las salas iniciadas antes de v1.16 pueden tener aún
+    // un turno pendiente de robo. Se repara una sola vez por transacción.
+    if(myTurn&&!game.cartaRobada&&!game.cartaJugada&&!game.reaccionZevran&&
+       (game.mazo||[]).length>0&&!autoDrawInFlight){
+      autoDrawInFlight=true;
+      queueMicrotask(()=>drawCard().finally(()=>{autoDrawInFlight=false;}));
+    }
     const actionTitle=$('estado-barra'),actionDetail=$('detalle-barra');
     if(actionTitle&&actionDetail){
       if(game.estado==='finalizada'){actionTitle.textContent='Partida terminada';actionDetail.textContent='Consulta el resultado o solicita revancha.';}
@@ -1162,12 +1172,12 @@
       else if(game.reaccionZevran){actionTitle.textContent='Reacción de Zevran';actionDetail.textContent=game.reaccionZevran.defensorUid===user?.uid?'Elige a quién redirigir el ataque.':'El defensor debe decidir la redirección.';}
       else if(game.partidaPausada){actionTitle.textContent='Partida pausada';actionDetail.textContent='Espera a que el anfitrión reanude.';}
       else if(!myTurn){actionTitle.textContent='Esperando turno';actionDetail.textContent=`Ahora juega ${currentPlayer?.nombre||'otro jugador'}.`;}
-      else if(!game.cartaRobada){actionTitle.textContent='Es tu turno';actionDetail.textContent='Pulsa Robar carta.';}
-      else if(!game.cartaJugada){actionTitle.textContent='Elige una carta';actionDetail.textContent='Pulsa una carta de tu mano para jugarla.';}
-      else{actionTitle.textContent='Jugada confirmada';actionDetail.textContent='Si el turno no avanzó, pulsa Continuar turno.';}
+      else if(!game.cartaRobada){actionTitle.textContent='Preparando tu turno';actionDetail.textContent='La segunda carta se roba automáticamente.';}
+      else if(!game.cartaJugada){actionTitle.textContent='¡Te toca jugar!';actionDetail.textContent='Ya tienes dos cartas. Selecciona una para jugarla.';}
+      else{actionTitle.textContent='Jugada confirmada';actionDetail.textContent='Pasando automáticamente al siguiente jugador…';}
     }
-    $('mensaje-turno').textContent=game.estado==='finalizada'?(game.eventoVisual?.texto||'La partida ha terminado.'):(myTurn?(game.cartaRobada?'Elige una carta para leer su efecto antes de jugarla.':'Es tu turno. Roba una carta y después elige cuál jugar.'):'Esperando el turno de otro jugador.');
-    if(game.estado==='finalizada'||expired||offline){ $('btn-robar').disabled=true; $('btn-pasar').disabled=true; } if(game.partidaPausada){$('btn-robar').disabled=true;$('btn-pasar').disabled=true;$('mensaje-turno').textContent='Partida pausada por un jugador.';}
+    $('mensaje-turno').textContent=game.estado==='finalizada'?(game.eventoVisual?.texto||'La partida ha terminado.'):(myTurn?(game.cartaRobada?'Elige una carta para consultar su efecto y jugarla.':'Recibiendo automáticamente tu segunda carta…'):'Esperando el turno de otro jugador.');
+    if(game.partidaPausada)$('mensaje-turno').textContent='Partida pausada por un jugador.';
   }
   let lastVisualEvent=null, visualTimer=null;
   function showSharedEvent(game) {
@@ -1456,6 +1466,7 @@
         const first=players[Core.integerBelow(players.length)];
         const game={ronda:1,mazo:deck,manos:hands,puntos:scores,turnoUid:first.uid,cartaRobada:false,cartaJugada:false,jugadas:[],historial:[],eliminados:{},cartaQuemada:burned,temporizadorActivo:!!data.temporizadorActivo,tiempoRestanteMs:120000,turnoStartedAt:serverNow(),partidaPausada:false,estado:'jugando',version:0};
         addHistoryEntry(game,`La partida ha comenzado. Empieza ${first.nombre||'el primer jugador'}.`);
+        if(!Core.beginTurn(game))throw new Error('No se pudo repartir la segunda carta inicial.');
         data.estado='jugando';data.juego=game;return cleanFirebaseValue(data);
       },undefined,false);
       if(!result.committed && isGameContextCurrent(context))throw new Error(problem||'La partida ya ha comenzado.');
@@ -1887,14 +1898,13 @@
     const actionContext=captureGameContext();
     endTurnBusy=true;
     const actingUid=timeoutVictimUid||proxyAfterZevranUid||user?.uid;
-    const passButton=$("btn-pasar");if(passButton)passButton.disabled=true;
     try {
       const snap=await db.ref(`salas/${currentCode}`).once("value"), data=snap.val(), g=data?.juego;
       if(!g||g.estado!=='jugando'||g.turnoUid!==actingUid) throw new Error("No es tu turno."); if(g.partidaPausada)throw new Error("La partida está pausada.");
       if(g.reaccionZevran)throw new Error('Debe resolverse la reacción de Zevran antes de continuar.');
       if(proxyAfterZevranUid && (!g.ultimaResolucionPublica?.reaccionZevranResuelta || !data.jugadores?.[user?.uid]))throw new Error('No está autorizada la recuperación de esta reacción.');
       if(timeoutVictimUid && (!g.temporizadorActivo || !data?.jugadores?.[user?.uid] || serverNow()-Number(g.turnoStartedAt||serverNow())<Number(g.tiempoRestanteMs??120000))) throw new Error('El turno todavía no ha agotado su tiempo.');
-      if(!g.cartaJugada) throw new Error("Debes robar y jugar una carta antes de terminar el turno.");
+      if(!g.cartaJugada) throw new Error("Debe jugarse una carta antes de terminar el turno.");
       const before=structuredClone(g);
       const lastResolution=g.ultimaResolucionPublica||g.eventoVisual||null;
       const players=Object.values(data.jugadores||{}), index=players.findIndex(p=>p.uid===actingUid);
@@ -1943,11 +1953,32 @@
           g.mazo=newDeck;g.manos=newHands;g.cartaRobada=false;g.cartaJugada=false;g.jugadas=[];g.protegidos={};g.apuestasTheon={};g.eliminados={};g.forcedWinnerUid=null;g.bonusFinalUid=null;g.turnoUid=players[Core.integerBelow(players.length)].uid;if(g.temporizadorActivo){g.tiempoRestanteMs=120000;g.turnoStartedAt=serverNow();g.partidaPausada=false;}
         }
       }
+      // IMPORTANTE: comprobar el fin de ronda ANTES de robar.
+      // Si quedaba una sola carta, el siguiente jugador debe poder usarla.
+      // Se roba dentro del mismo commit que cede el turno: un único paso
+      // atómico para todos los dispositivos, sin botón ni doble robo.
+      if(g.estado==='jugando'&&!Core.beginTurn(g))
+        throw new Error('No se pudo preparar la segunda carta para el nuevo turno.');
       if(g.ultimaResolucionPublica?.reaccionZevranResuelta)g.ultimaResolucionPublica.reaccionZevranResuelta=false;
       await commitGame(before,g,latest=>latest.turnoUid===actingUid&&latest.cartaJugada&&latest.estado==='jugando'&&!latest.reaccionZevran,actionContext);
 
     } catch(e){if(isGameContextCurrent(actionContext))fail("No se pudo terminar el turno",e);}
     finally {endTurnBusy=false;if(room?.juego)renderGame();}
+  }
+  // Si el cliente se desconecta entre guardar una carta y avanzar turno,
+  // recuperar el avance sin exigir ningún botón al jugador.
+  function recoverCompletedTurn(game){
+    if(!game||game.estado!=='jugando'||!game.cartaJugada||game.reaccionZevran||
+       game.turnoUid!==user?.uid||temporarilyOffline()||playCardBusy||endTurnBusy){
+      completedTurnKey='';completedTurnFirstSeen=0;return;
+    }
+    const key=[currentCode,room?.numeroPartida,game.ronda,game.turnoUid,game.version].join('|');
+    const now=serverNow();
+    if(completedTurnKey!==key){completedTurnKey=key;completedTurnFirstSeen=now;completedTurnLastAttempt=0;}
+    if(now-completedTurnFirstSeen>=4000&&now-completedTurnLastAttempt>=4000){
+      completedTurnLastAttempt=now;
+      endTurn(false);
+    }
   }
   function leaveRoom() {
     cancelPendingReentry(true);
@@ -1989,7 +2020,6 @@
   }
   function wire() {
     setupModalKeyboard();
-    setupActionBarLayout();
     $('btn-animaciones-inicio')?.addEventListener('click',toggleMotion);
     $('btn-animaciones-juego')?.addEventListener('click',toggleMotion);
     ['btn-asumir-anfitrion-lobby','btn-asumir-anfitrion-juego'].forEach(id=>$(id)?.addEventListener('click',assumeHost));
@@ -2029,8 +2059,6 @@
     $("btn-salir-sala").addEventListener("click",()=>{if(window.confirm("¿Quieres salir de esta sala?"))leaveRoom();});
     $("btn-salir-juego").addEventListener("click",()=>{if(window.confirm("¿Salir de la partida? Podrás volver con el mismo navegador si la sala sigue disponible."))leaveRoom();});
     $("btn-iniciar-partida").addEventListener("click",startGame);
-    $("btn-robar").addEventListener("click",drawCard);
-    $("btn-pasar").addEventListener("click",()=>{if(room?.juego?.reaccionZevran?.defensorUid===user?.uid)answerZevran();else endTurn(false);});
   }
   let realtimeConnected=false, realtimeStateKnown=false;
   const temporarilyOffline=()=>realtimeStateKnown&&!realtimeConnected;
@@ -2106,7 +2134,7 @@
               registerFinishedRoomOnce(currentCode,room).catch(e=>console.warn('Reintento de estadística',e));
           }
         }
-        if(room){renderHostTakeover();checkLiveRoomExpiry();}
+        if(room){renderHostTakeover();checkLiveRoomExpiry();recoverCompletedTurn(room.juego);}
         updateRematchClock();
       },1000);
       // Algunos navegadores o vistas previas bloquean localStorage. No debe

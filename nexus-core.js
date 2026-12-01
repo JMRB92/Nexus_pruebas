@@ -1,4 +1,4 @@
-/* NEXUS v1.08 — utilidades puras. Sin Firebase ni efectos secundarios. */
+/* NEXUS v1.16 — utilidades puras. Sin Firebase ni efectos secundarios. */
 (function (root) {
   'use strict';
   const ROOM_TTL_MS = 48 * 60 * 60 * 1000;
@@ -46,6 +46,19 @@
     const deadline = rematchDeadline(data);
     return deadline !== null && !expired(data.creadaEn,now) && now < deadline;
   }
+  // Robar al comienzo de cada turno, dentro de la misma transacción de Firebase.
+  // El indicador cartaRobada hace que cada ronda/turno reciba una sola carta,
+  // incluso si dos clientes reintentan la misma actualización simultáneamente.
+  function beginTurn(game) {
+    if (!game || game.estado !== 'jugando' || !game.turnoUid ||
+        game.cartaRobada || game.cartaJugada) return false;
+    const hand = game.manos?.[game.turnoUid], deck = game.mazo;
+    if (!Array.isArray(hand) || hand.length !== 1 ||
+        !Array.isArray(deck) || deck.length === 0) return false;
+    hand.push(deck.pop());
+    game.cartaRobada = true;
+    return true;
+  }
   // Selección determinista de ganadores: se conserva la regla original de
   // comparación, desempate por bonificación y victoria forzada.
   function roundWinners(players, hands={}, bonusFinalUid=null, forcedWinnerUid=null){
@@ -73,5 +86,5 @@
     const normalized=safeName(value).normalize('NFKC').toLocaleLowerCase('es').replace(/\s+/g,' ');
     return Array.from(new TextEncoder().encode(normalized),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
-  root.NexusCore = Object.freeze({nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
+  root.NexusCore = Object.freeze({beginTurn,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
 })(typeof window !== 'undefined' ? window : globalThis);
