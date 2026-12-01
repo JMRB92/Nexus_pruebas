@@ -26,7 +26,8 @@ test('solo permite opciones de jugada autorizadas',async()=>{
  assert.throws(()=>client.play('ABC234',0,'41',{puntos:{a:99}}));
  assert.throws(()=>client.play('ABC234',0,'91',{hands:['91']}));
  assert.throws(()=>client.play('ABC234',0,'99'));
- assert.throws(()=>client.play('ABC123',0,'41'));
+ await assert.rejects(client.play('ABC123',0,'41'));
+
 });
 test('rechaza HTTP sin cifrar y credenciales embebidas en URL',()=>{
  assert.throws(()=>new NexusAuthorityClient({
