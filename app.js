@@ -1,4 +1,4 @@
-/* NEXUS v1.20 — partidas públicas sin directorio Firebase, búsqueda de sala por código compartido.
+/* NEXUS v1.21 — cartas obligatorias, salas públicas recuperables y reloj persistente.
    Firebase Spark + GitHub Pages. La lógica del navegador NO es antifraude total. */
 (() => {
   "use strict";
@@ -52,6 +52,8 @@
   let completedTurnKey='', completedTurnFirstSeen=0, completedTurnLastAttempt=0;
   let matchMode=null,matchmakingEpoch=0,publicStartInFlight=false;
   const publicStartAttempts=new Map(),publicHostAttempts=new Map();
+  const publicOfflineEvictions=new Set();
+  let publicCountdownInFlight='',publicClosureInFlight='';
   const isPublicMode=mode=>Core.PUBLIC_MODES.includes(mode);
   const indexedFinals = new Set();
   const serverNow=()=>Date.now()+serverOffset;
@@ -584,7 +586,7 @@
     }catch(error){if(isGameContextCurrent(context))fail('No se pudo transferir el anfitrión',error);}
   }
   function playersOf(data=room) { return Object.values(data?.jugadores || {}); }
-  async function removeOfflineLobbyPlayer(uid){
+  async function removeOfflineLobbyPlayer(uid,silent=false){
     const context=captureGameContext();
     if(!isGameContextCurrent(context))return;
     try{
@@ -605,8 +607,13 @@
         releasePlayerName(ref,removed.nombre,uid),
         releaseSeat(ref,removed.slot,uid)
       ]);
-      if(isGameContextCurrent(context))say('Jugador desconectado retirado de la sala de espera.');
-    }catch(error){if(isGameContextCurrent(context))fail('No se pudo retirar al jugador',error);}
+      if(isGameContextCurrent(context)&&!silent)say('Jugador desconectado retirado de la sala de espera.');
+    }catch(error){
+      if(isGameContextCurrent(context)){
+        if(silent)console.warn('Retirada automática pendiente',uid,error);
+        else fail('No se pudo retirar al jugador',error);
+      }
+    }
   }
   function renderLobby() {
     if(!room) return;
@@ -639,10 +646,58 @@
     showScreen("pantalla-lobby");
     if(publicMode)updatePublicLobby();
   }
+  function ensureQuickCountdown(){
+    if(!room||room.tipoSala!=='rapida'||room.estado!=='esperando'||
+       room.creadorUid!==user?.uid||Number(room.inicioRapidaEn)>0||
+       Object.values(room.jugadores||{}).filter(p=>p?.conectado===true).length<2||
+       !currentCode||publicCountdownInFlight===currentCode)return;
+    const code=currentCode;
+    publicCountdownInFlight=code;
+    db.ref(`salas/${code}/inicioRapidaEn`).transaction(current=>
+      current===null&&currentCode===code&&room?.estado==='esperando'&&room?.creadorUid===user?.uid
+        ?firebase.database.ServerValue.TIMESTAMP:undefined,undefined,false
+    ).catch(error=>console.warn('Inicio de cuenta atrás pendiente',error))
+      .finally(()=>{if(publicCountdownInFlight===code)publicCountdownInFlight='';});
+  }
+  function closeExpiredPublicLobby(){
+    if(!room||room.creadorUid!==user?.uid||!Core.publicLobbyStale(room,serverNow())||
+       !currentCode||publicClosureInFlight===currentCode)return;
+    const code=currentCode;
+    publicClosureInFlight=code;
+    db.ref(`salas/${code}/estado`).transaction(value=>
+      value==='esperando'?'cerrada':undefined,undefined,false
+    ).catch(error=>console.warn('No se pudo cerrar sala pública caducada',error))
+      .finally(()=>{if(publicClosureInFlight===code)publicClosureInFlight='';});
+  }
+  function removeDisconnectedPublicPlayers(){
+    if(!room||room.estado!=='esperando'||!isPublicMode(room.tipoSala)||
+       room.creadorUid!==user?.uid||!currentCode)return;
+    const code=currentCode,now=serverNow();
+    for(const player of Object.values(room.jugadores||{})){
+      if(player?.uid===user.uid||player?.conectado!==false)continue;
+      const disconnected=Number(player.desconectadoEn||player.salioEn||0);
+      if(!disconnected||disconnected>now||
+         now-disconnected<Core.PUBLIC_DISCONNECT_GRACE_MS)continue;
+      const key=`${code}/${player.uid}`;
+      if(publicOfflineEvictions.has(key))continue;
+      publicOfflineEvictions.add(key);
+      removeOfflineLobbyPlayer(player.uid,true)
+        .finally(()=>publicOfflineEvictions.delete(key));
+    }
+  }
   function updatePublicLobby(){
     if(!room||room.estado!=='esperando'||!isPublicMode(room.tipoSala)||!user||!currentCode)return;
+    if(Core.publicLobbyStale(room,serverNow())){
+      $('estado-partida').textContent='La búsqueda ha caducado. Preparando el regreso al inicio…';
+      closeExpiredPublicLobby();
+      return;
+    }
     const mode=room.tipoSala,players=Object.values(room.jugadores||{});
     const connected=players.filter(p=>p.conectado===true).length;
+    if(room.creadorUid===user.uid){
+      removeDisconnectedPublicPlayers();
+      if(mode==='rapida')ensureQuickCountdown();
+    }
     const ready=Core.canStartWithPlayers(room.jugadores);
     const now=serverNow(),label=$('estado-partida'),deadline=Core.publicMatchDeadline(room);
     if(mode==='rapida'){
@@ -1148,8 +1203,17 @@
     selectedCard=index;showCardDetails(card);
     const content=$('contenido-modal-carta');content.querySelector('.card-actions')?.remove();
     const actions=document.createElement('div');actions.className='card-actions';
-    const play=document.createElement('button');play.className='primary full';play.textContent='Jugar esta carta';
-    play.addEventListener('click',()=>{ if(playCardBusy||endTurnBusy)return; $('modal-carta').classList.add('hidden'); playCard(index); });actions.appendChild(play);
+    const play=document.createElement('button');play.className='primary full';
+    const forced=Core.mandatoryDiscardId(mine);
+    const playable=Core.canPlayCard(mine,index);
+    play.textContent=playable?'Jugar esta carta':'Debes descartar Elowen (7)';
+    play.disabled=!playable;
+    if(forced&&!playable){
+      const hint=document.createElement('p');hint.className='help';
+      hint.textContent='Al conservar un 5 o un 6, Elowen debe descartarse obligatoriamente.';
+      actions.appendChild(hint);
+    }
+    play.addEventListener('click',()=>{ if(playCardBusy||endTurnBusy||!playable)return; $('modal-carta').classList.add('hidden'); playCard(index); });actions.appendChild(play);
     const other=document.createElement('button');other.className='secondary full';other.textContent='Ver la otra carta';other.disabled=mine.length<2;
     other.addEventListener('click',()=>showHandCardActions(index===0?1:0));actions.appendChild(other);
     content.appendChild(actions);
@@ -1242,7 +1306,12 @@
       else if(game.partidaPausada){actionTitle.textContent='Partida pausada';actionDetail.textContent='Espera a que el anfitrión reanude.';}
       else if(!myTurn){actionTitle.textContent='Esperando turno';actionDetail.textContent=`Ahora juega ${currentPlayer?.nombre||'otro jugador'}.`;}
       else if(!game.cartaRobada){actionTitle.textContent='Preparando tu turno';actionDetail.textContent='La segunda carta se roba automáticamente.';}
-      else if(!game.cartaJugada){actionTitle.textContent='¡Te toca jugar!';actionDetail.textContent='Ya tienes dos cartas. Selecciona una para jugarla.';}
+      else if(!game.cartaJugada){
+        actionTitle.textContent='¡Te toca jugar!';
+        actionDetail.textContent=Core.mandatoryDiscardId(mine)
+          ?'Debes descartar Elowen (7) porque tienes una carta de valor 5 o 6.'
+          :'Ya tienes dos cartas. Selecciona una para jugarla.';
+      }
       else{actionTitle.textContent='Jugada confirmada';actionDetail.textContent='Pasando automáticamente al siguiente jugador…';}
     }
     $('mensaje-turno').textContent=game.estado==='finalizada'?(game.eventoVisual?.texto||'La partida ha terminado.'):(myTurn?(game.cartaRobada?'Elige una carta para consultar su efecto y jugarla.':'Recibiendo automáticamente tu segunda carta…'):'Esperando el turno de otro jugador.');
@@ -1352,7 +1421,7 @@
     try {
       const name=Core.safeName(publicMode?options.name:$('nombre-creador').value);
       const target=publicMode?5:Number($('puntos-objetivo').value);
-      const timerOption=publicMode?'no':($('temporizador-activo')?.value||'no');
+      const timerOption=publicMode?'60':($('temporizador-activo')?.value||'no');
       const timerOn=timerOption!=='no';
       const turnDuration=Core.turnDurationMs(timerOption==='60'?60000:120000);
       if(!['no','60','120'].includes(timerOption))throw new Error('Elige un temporizador válido.');
@@ -1366,7 +1435,7 @@
       // /salas/CODIGO. Nunca se cambia por set() a ciegas: evita colisiones.
       for(let i=0;i<(options.candidateCode?1:10)&&!createdCode;i++) {
         const candidate=options.candidateCode||randomCode(),ref=db.ref(`salas/${candidate}`);
-        const data={codigo:candidate,creadorUid:user.uid,versionCreacion:'1.20',tipoSala:publicMode||'privada',numeroPartida:1,maxJugadores:publicMode==='duelo'?2:Core.MAX_PLAYERS,puntosObjetivo:target,temporizadorActivo:timerOn,duracionTurnoMs:turnDuration,reingresoAbierto:true,estado:'esperando',creadaEn:firebase.database.ServerValue.TIMESTAMP,asientos:{'1':{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},nombresReservados:{[Core.nameKey(name)]:{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},jugadores:{[user.uid]:{uid:user.uid,nombre:name,conectado:true,slot:'1',unidoEn:firebase.database.ServerValue.TIMESTAMP}}};
+        const data={codigo:candidate,creadorUid:user.uid,versionCreacion:'1.21',tipoSala:publicMode||'privada',numeroPartida:1,maxJugadores:publicMode==='duelo'?2:Core.MAX_PLAYERS,puntosObjetivo:target,temporizadorActivo:timerOn,duracionTurnoMs:turnDuration,reingresoAbierto:true,estado:'esperando',creadaEn:firebase.database.ServerValue.TIMESTAMP,asientos:{'1':{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},nombresReservados:{[Core.nameKey(name)]:{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},jugadores:{[user.uid]:{uid:user.uid,nombre:name,conectado:true,slot:'1',unidoEn:firebase.database.ServerValue.TIMESTAMP}}};
         stage=`transacción en /salas/${candidate}`;
         const claim=await ref.transaction(previous=>previous===null?data:undefined,undefined,false);
         if(claim.committed)createdCode=candidate;
@@ -1549,8 +1618,8 @@
     const duel=mode==='duelo';
     $('titulo-emparejamiento').textContent=duel?'Duelo aleatorio':'Partida rápida';
     $('explicacion-emparejamiento').textContent=duel
-      ?'Encuentra un rival y comienza automáticamente un duelo 1 contra 1 con el mazo especial.'
-      :'Se buscan entre 2 y 8 jugadores. Al entrar el segundo comienza una cuenta atrás de 60 segundos.';
+      ?'Encuentra un rival y comienza automáticamente un duelo 1 contra 1 con el mazo especial. Cada turno dura 1 minuto.'
+      :'Se buscan entre 2 y 8 jugadores. Cuando entra el segundo comienza una cuenta atrás de 60 segundos. Cada turno dura 1 minuto.';
     let saved='';try{saved=localStorage.getItem('nexus.nombrePublico')||'';}catch(_){}
     $('nombre-emparejamiento').value=saved||$('nombre-creador')?.value||'';
     $('btn-buscar-emparejamiento').disabled=false;
@@ -1750,7 +1819,7 @@
     const panel=document.createElement('div');panel.className='private-peek-panel';
     const closeTop=document.createElement('button');closeTop.className='event-close';closeTop.type='button';closeTop.textContent='×';closeTop.setAttribute('aria-label','Cerrar consulta privada');closeTop.onclick=()=>modal.classList.add('hidden');panel.appendChild(closeTop);
     const title=document.createElement('h2');title.textContent='Consulta privada';panel.appendChild(title);
-    const note=document.createElement('p');note.textContent='Solo tú puedes ver estas cartas. Cierra esta ventana cuando hayas terminado.';panel.appendChild(note);
+    const note=document.createElement('p');note.textContent='Estas cartas aparecen solo en tu pantalla. Cierra esta ventana cuando hayas terminado.';panel.appendChild(note);
     const list=document.createElement('div');list.className='private-peek-cards';
     seen.forEach(item=>{
       if(!item||!item.targetCard)return;
@@ -2032,11 +2101,13 @@
       if(!isGameContextCurrent(actionContext))return;
       if(!g||g.estado!=='jugando'||g.turnoUid!==user.uid) throw new Error("No es tu turno."); if(g.partidaPausada)throw new Error("La partida está pausada.");
       const before=structuredClone(g);normalizeGameForAction(g,user.uid);
-      if(!g.cartaRobada) throw new Error("Primero debes robar una carta.");
+      if(!g.cartaRobada) throw new Error('La segunda carta se está repartiendo automáticamente.');
       if(g.cartaJugada) throw new Error("Ya has jugado una carta en este turno.");
       g.manos=g.manos||{};g.manos[user.uid]=Array.isArray(g.manos[user.uid])?g.manos[user.uid]:[];g.jugadas=Array.isArray(g.jugadas)?g.jugadas:[];g.historial=Array.isArray(g.historial)?g.historial:[];g.protegidos=g.protegidos||{};g.apuestasTheon=g.apuestasTheon||{};
       const hand=g.manos[user.uid];
       if(index<0||index>=hand.length) throw new Error("La carta seleccionada ya no está en tu mano.");
+      if(!Core.canPlayCard(hand,index))
+        throw new Error('Debes descartar Elowen (7) antes de jugar tu otra carta.');
       const card=hand.splice(index,1)[0];
       card.value=Number(card.value??String(card.id)[0]);card.name=cardName(card.id);card.characteristic=CARD_META[String(card.id)]?.[1]||"Carta";card.character=CARD_META[String(card.id)]?.[2]||"";card.effect=cardEffect(card.id);
       const playerName=(data.jugadores?.[user.uid]||{}).nombre||"Jugador";
@@ -2210,7 +2281,9 @@
           ]);
         }
         if(data.creadorUid===uid&&data.estado!=='jugando'){
-          await ref.update({estado:'cerrada'});
+          const otherConnected=Object.values(data.jugadores||{}).some(p=>p.uid!==uid&&p.conectado===true);
+          if(!isPublicMode(data.tipoSala)||!otherConnected)
+            await ref.update({estado:'cerrada'});
           await db.ref(`usuarioSalas/${uid}/${code}`).remove().catch(()=>{});
         }
       }catch(e){console.warn('La salida visual se completó; no se pudo actualizar la sala en Firebase:',e);}
@@ -2345,7 +2418,7 @@
       $('btn-ultimo-resultado')?.classList.toggle('hidden',!lastResult);
       if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(location.protocol))
         navigator.serviceWorker.register('service-worker.js').catch(e=>console.warn('Servicio offline no disponible',e));
-      console.log("NEXUS v1.20 cargado.");
+      console.log("NEXUS v1.21 cargado.");
     } catch(e) {setStatus("Error de configuración","bad");fail("No se pudo iniciar la aplicación",e);}
   }
   document.addEventListener("DOMContentLoaded",boot);
