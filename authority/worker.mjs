@@ -99,7 +99,7 @@ function changePlayerIdentity(match,oldUid,newUid){
 }
 function view(room,uid){
   if(!room)error('Sala no encontrada',404);
-  if(!room.players.some(p=>p.uid===uid))error('No perteneces a esta partida',403);
+  if(!room.players.some(p=>p.uid===uid&&!p.reentryBlocked))error('No perteneces a esta partida',403);
   const basic={code:room.code,status:room.status,mode:room.mode,hostUid:room.hostUid,
     maxPlayers:room.maxPlayers,createdAt:room.createdAt,startAt:room.startAt,
     number:room.number||1,turnMs:room.turnMs,targetPoints:room.targetPoints,
@@ -149,10 +149,15 @@ export class NexusRoom {
       await this.ctx.storage.setAlarm(Math.max(now+100,rematchDeadline(room)));
       return;
     }
-    if(room.status==='playing'&&room.turnMs>0&&room.game?.status==='playing'&&!room.paused){
-      const g=room.game.game;
-      const due=g.pending?.expiresAt||g.turnStartedAt+room.turnMs;
-      await this.ctx.storage.setAlarm(Math.max(now+100,due));
+    if(room.status==='playing'){
+      const deadlines=[];
+      if(!room.paused&&room.turnMs>0&&room.game?.status==='playing'){
+        const g=room.game.game;
+        deadlines.push(g.pending?.expiresAt||g.turnStartedAt+room.turnMs);
+      }
+      for(const request of Object.values(room.reentryRequests||{}))
+        if(request.status==='pending')deadlines.push(request.expiresAt);
+      if(deadlines.length)await this.ctx.storage.setAlarm(Math.max(now+100,Math.min(...deadlines)));
     }
   }
   async fetch(request){
@@ -252,20 +257,88 @@ export class NexusRoom {
         room.game=createMatch(room.players,{targetPoints:room.targetPoints,turnMs:room.turnMs},undefined,now);
         room.status='playing';
       }else if(request.method==='POST'&&action==='play'){
-        if(room.status!=='playing')error('La partida no está en curso',409);
+        if(room.status!=='playing'||room.paused)error('La partida no está disponible',409);
         try{room.game=applyGameAction(room.game,uid,data,undefined,now);}
         catch(e){error(e.message||'La jugada es inválida',409)}
         room.status=room.game.status;
+        if(room.status==='finished'){
+          room.finishedAt=now;
+          room.lastResult={
+            number:room.number||1,finishedAt:now,
+            scores:room.game.players.map(p=>({uid:p.uid,name:p.name,score:p.score}))
+          };
+        }
+      }else if(request.method==='POST'&&action==='reentry-config'){
+        if(room.hostUid!==uid||room.status!=='playing')error('Solo el anfitrión puede cambiar reingresos',403);
+        if(typeof data.open!=='boolean'||Object.keys(data).length!==1)error('Configuración no válida');
+        room.reentryOpen=data.open;
+      }else if(request.method==='POST'&&action==='reentry-resolve'){
+        if(room.hostUid!==uid||room.status!=='playing')error('Solo el anfitrión puede aprobar reingresos',403);
+        const request=room.reentryRequests?.[data.requesterUid];
+        if(!request||request.status!=='pending'||request.expiresAt<=now)error('No hay una solicitud válida',409);
+        if(typeof data.accept!=='boolean'||Object.keys(data).some(k=>!['requesterUid','accept'].includes(k)))
+          error('Respuesta de reingreso no válida');
+        if(data.accept){
+          if(room.reentryOpen===false)error('Los reingresos están cerrados',409);
+          const original=room.players.find(p=>p.uid===request.originalUid);
+          if(!original||original.connected||original.reentryBlocked||original.uid===room.hostUid||
+             room.players.some(p=>p.uid===request.uid)||
+             !namesEqual(original.name,request.name))
+            error('El participante original ya no puede recuperarse',409);
+          changePlayerIdentity(room.game,original.uid,request.uid);
+          original.uid=request.uid;original.connected=true;original.lastSeenAt=now;
+          for(const [requestUid,other] of Object.entries(room.reentryRequests||{}))
+            if(requestUid!==request.uid&&other.originalUid===request.originalUid&&other.status==='pending')
+              other.status='rejected';
+          request.status='accepted';
+        }else request.status='rejected';
+        request.resolvedAt=now;
+      }else if(request.method==='POST'&&action==='rematch-request'){
+        if(room.status!=='finished'||now>=rematchDeadline(room))
+          error('La revancha ya no está disponible',409);
+        room.rematch=room.rematch||{firstAt:now,requests:{}};
+        if(!room.rematch.requests[uid])room.rematch.requests[uid]=now;
+      }else if(request.method==='POST'&&action==='rematch-start'){
+        if(room.status!=='finished'||room.hostUid!==uid||
+           !room.rematch?.requests?.[uid]||now>=rematchDeadline(room))
+          error('La revancha no puede comenzar',409);
+        const accepted=room.players.filter(p=>p.connected&&room.rematch.requests[p.uid]);
+        if(accepted.length<2||accepted.length>8)error('Se necesitan entre 2 y 8 jugadores que acepten',409);
+        room.results=Array.isArray(room.results)?room.results:[];
+        if(room.lastResult)room.results.push(room.lastResult);
+        room.players=accepted;
+        room.number=(room.number||1)+1;
+        room.reentryOpen=true;room.reentryRequests={};room.rematch=null;room.finishedAt=null;room.paused=false;
+        room.game=createMatch(room.players,{targetPoints:room.targetPoints,turnMs:room.turnMs},undefined,now);
+        room.status='playing';
+      }else if(request.method==='POST'&&action==='pause'){
+        if(room.hostUid!==uid||room.mode!=='privada'||room.status!=='playing')
+          error('Solo el anfitrión privado puede pausar',403);
+        if(typeof data.paused!=='boolean'||Object.keys(data).length!==1)error('Estado de pausa inválido');
+        if(data.paused&&!room.paused){room.paused=true;room.pausedAt=now;}
+        else if(!data.paused&&room.paused){
+          const elapsed=now-room.pausedAt;
+          room.paused=false;room.pausedAt=null;
+          room.game.game.turnStartedAt+=elapsed;
+          if(room.game.game.pending)room.game.game.pending.expiresAt+=elapsed;
+        }
       }else if(request.method==='POST'&&action==='leave'){
-        const player=room.players.find(p=>p.uid===uid);player.connected=false;
+        const player=room.players.find(p=>p.uid===uid);
+        player.connected=false;player.lastSeenAt=now;
+        if(room.status==='waiting'&&uid!==room.hostUid)
+          room.players=room.players.filter(p=>p.uid!==uid);
         if(room.hostUid===uid){
           const replacement=room.players.find(p=>p.uid!==uid&&p.connected);
           if(replacement)room.hostUid=replacement.uid;
           else if(room.status==='waiting')room.status='closed';
         }
+        syncConnected(room);
       }else if(request.method==='POST'&&action==='heartbeat'){
-        const player=room.players.find(p=>p.uid===uid);player.connected=true;player.lastSeenAt=now;
+        const player=room.players.find(p=>p.uid===uid);
+        player.connected=true;player.lastSeenAt=now;
+        syncConnected(room);
       }else error('Ruta no disponible',404);
+      if(room.status==='playing'&&room.game)syncConnected(room);
       await this.ctx.storage.put('room',room);
       await this.schedule(room,now);
       return respond(view(room,uid),200,origin);
@@ -298,14 +371,31 @@ export class NexusRoom {
       await this.schedule(room,now);
       return;
     }
-    if(room.status==='playing'&&room.game?.status==='playing'&&room.turnMs>0){
-      const game=room.game;
-      const due=game.game.pending?.expiresAt||game.game.turnStartedAt+room.turnMs;
-      if(now>=due){
-        room.game=applyTimeout(game,undefined,now);
-        room.status=room.game.status;
-        await this.ctx.storage.put('room',room);
+    if(room.status==='finished'){
+      if(now>=rematchDeadline(room)){
+        room.status='closed';await this.ctx.storage.put('room',room);
+      }else await this.schedule(room,now);
+      return;
+    }
+    if(room.status==='playing'){
+      for(const request of Object.values(room.reentryRequests||{}))
+        if(request.status==='pending'&&request.expiresAt<=now)request.status='expired';
+      if(!room.paused&&room.game?.status==='playing'&&room.turnMs>0){
+        const game=room.game;
+        const due=game.game.pending?.expiresAt||game.game.turnStartedAt+room.turnMs;
+        if(now>=due){
+          room.game=applyTimeout(game,undefined,now);
+          room.status=room.game.status;
+          if(room.status==='finished'){
+            room.finishedAt=now;
+            room.lastResult={
+              number:room.number||1,finishedAt:now,
+              scores:room.game.players.map(p=>({uid:p.uid,name:p.name,score:p.score}))
+            };
+          }
+        }
       }
+      await this.ctx.storage.put('room',room);
       await this.schedule(room,now);
     }
   }
