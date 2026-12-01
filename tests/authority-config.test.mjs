@@ -8,12 +8,12 @@ const script=resolve('scripts/prepare-authority-config.mjs');
 function run(vars){
  const dir=mkdtempSync(join(tmpdir(),'nexus-authority-cfg-'));
  try{
-  const process=spawnSync(process.execPath,[script],{
+  const child=spawnSync(process.execPath,[script],{
    cwd:dir,env:{...process.env,NEXUS_AUTHORITY_URL:'',NEXUS_REQUIRE_AUTHORITY:'false',...vars},
    encoding:'utf8'
   });
-  const result={code:process.status,stderr:process.stderr,
-   content:process.status===0?readFileSync(join(dir,'authority-config.js'),'utf8'):null};
+  const result={code:child.status,stderr:child.stderr,
+   content:child.status===0?readFileSync(join(dir,'authority-config.js'),'utf8'):null};
   return result;
  }finally{rmSync(dir,{recursive:true,force:true})}
 }
