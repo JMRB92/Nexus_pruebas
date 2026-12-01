@@ -141,6 +141,9 @@ function finishRoundIfNeeded(s,random,now){
   const g=s.game,living=activePlayers(s);
   if(living.length>1&&g.deck.length>0&&!g.forcedWinnerUid)return false;
   const result=winners(s);
+  // Solo al cerrar la ronda se hace pública la carta quemada.
+  // Nunca se incluye en la proyección mientras el mazo siga en juego.
+  addEvent(s,'Carta quemada revelada al terminar la ronda: '+String(g.burned),g.burned);
   if(result.length===1){
     const winner=result[0];
     winner.score++;

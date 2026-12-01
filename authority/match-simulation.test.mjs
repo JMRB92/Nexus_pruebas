@@ -101,8 +101,11 @@ test('se conserva el historial acumulado al avanzar a una nueva ronda',()=>{
  const s=createMatch(users(2),{targetPoints:4,turnMs:60000},random,1000);
  s.game.turnUid='u0';s.game.hands.u0=['14','11'];
  s.game.hands.u1=['21'];s.game.deck=['51'];
+ const originalBurned=s.game.burned;
+ assert.equal(projectForPlayer(s,'u0').history.some(entry=>String(entry.text).includes('Carta quemada revelada')),false);
  const next=applyGameAction(s,'u0',{type:'play',expectedVersion:0,cardId:'11',targetUid:'u1',guess:2},random,1100);
  assert.equal(next.game.round,2);
+ assert.ok(projectForPlayer(next,'u0').history.some(entry=>String(entry.text).includes('Carta quemada revelada')&&entry.cardId===originalBurned));
  assert.ok(next.game.history.some(event=>String(event.text).includes('gana la ronda')));
  assert.ok(projectForPlayer(next,'u0').history.length>0);
 });
