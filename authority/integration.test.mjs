@@ -153,3 +153,37 @@ test('estado privado: los resultados de Curioso no se divulgan por errores de re
  assert.equal(host.game.hands,undefined);
  assert.equal(guest.game.hands,undefined);
 });
+
+test('sala pública caducada elimina efectivamente sus datos del DO local',async()=>{
+ const s=fixture();await s.create('rapida');
+ const stored=await s.storage.get('room');
+ stored.createdAt=Date.now()-16*60*1000;
+ await s.storage.put('room',stored);
+ await s.server.alarm();
+ assert.equal(await s.storage.get('room'),null);
+ assert.equal((await s.req('host')).status,404);
+});
+test('relevo del anfitrión tras desconexión: se libera su plaza sin bloquear el inicio',async()=>{
+ const s=fixture();await s.create('rapida');await s.join('b','Rival');
+ await s.join('c','Tercero');
+ const old=await s.storage.get('room');
+ const before=old.startAt;
+ const host=old.players.find(p=>p.uid==='host');
+ host.lastSeenAt=Date.now()-40000;host.connected=true;
+ await s.storage.put('room',old);
+ await s.server.alarm();
+ const next=await s.storage.get('room');
+ assert.equal(next.hostUid,'b');
+ assert.equal(next.players.length,2);
+ assert.equal(next.players.some(p=>p.uid==='host'),false);
+ assert.equal(next.startAt,before);
+ assert.ok(next.players.every(p=>p.connected));
+});
+test('la misma solicitud de reingreso no puede prorrogar su caducidad',async()=>{
+ const s=fixture();await s.create();await s.join('old','Rival');
+ await s.req('host','start',{});await s.req('old','leave',{});
+ const first=(await s.req('new','reentry-request',{name:'Rival'})).body;
+ const second=(await s.req('new','reentry-request',{name:'Rival'})).body;
+ assert.equal(first.status,'pending');
+ assert.equal(second.expiresAt,first.expiresAt);
+});
