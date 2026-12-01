@@ -57,6 +57,14 @@ jobs:
             echo "::error::La API no rechaza correctamente las solicitudes sin autenticación"
             exit 1
           fi
+      - name: Preparar navegador para prueba contra Cloudflare real
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Comprobar partida, privacidad y reingreso con tres navegadores reales
+        env:
+          NEXUS_E2E_REMOTE_URL: ${{ steps.deploy.outputs.url }}
+        run: node scripts/authority-browser-e2e.mjs
       - name: Guardar URL del Worker para que Pages active el modo seguro
         env:
           GH_TOKEN: ${{ github.token }}
