@@ -32,11 +32,28 @@ async function setup(){
  });
  const page=await context.newPage();
  page.on('pageerror',error=>errors.push(error.message));
+ page.on('console',message=>{
+  if(message.type()==='error')errors.push('console: '+message.text());
+ });
  pages.push(page);
  return page;
 }
 const isScreen=(page,name)=>page.locator('#pantalla-'+name+':not(.hidden)').waitFor({state:'visible',timeout:30000});
-const ready=page=>page.waitForFunction(()=>document.getElementById('estado-conexion')?.textContent==='Servidor seguro configurado',null,{timeout:35000});
+const ready=async page=>{
+ try{
+  await page.waitForFunction(()=>document.getElementById('estado-conexion')?.textContent==='Servidor seguro configurado',null,{timeout:35000});
+ }catch(error){
+  const diagnostics=await page.evaluate(()=>({
+   status:document.getElementById('estado-conexion')?.textContent,
+   message:document.getElementById('mensaje-global')?.textContent,
+   endpoint:window.NEXUS_AUTHORITY_ENDPOINT,
+   auth:!!window.firebase?.auth()?.currentUser,
+   files:[...document.scripts].map(s=>s.getAttribute('src'))
+  })).catch(e=>({readError:e.message}));
+  throw new Error('Arranque del modo seguro no completado: '+JSON.stringify(diagnostics)+
+    ' / errores '+JSON.stringify(errors.slice(-8)));
+ }
+};
 async function auth(page){
  const details=await page.evaluate(async()=>{
   const current=firebase.auth().currentUser;
