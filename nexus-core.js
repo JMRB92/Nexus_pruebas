@@ -1,4 +1,4 @@
-/* NEXUS v1.19 — emparejamiento público y cuenta atrás. Sin Firebase ni efectos secundarios. */
+/* NEXUS v1.20 — emparejamiento determinista sin índices adicionales. Sin Firebase ni efectos secundarios. */
 (function (root) {
   'use strict';
   const ROOM_TTL_MS = 48 * 60 * 60 * 1000;
@@ -69,6 +69,41 @@
   }
   const PUBLIC_MODES=Object.freeze(['rapida','duelo']);
   const QUICK_COUNTDOWN_MS=60000;
+  const PUBLIC_BUCKET_MS=5*60*1000;
+  const PUBLIC_LOOKBACK_BUCKETS=3;
+  const PUBLIC_LANES=8;
+  // Los jugadores calculan los mismos códigos públicos sin un índice global.
+  function publicRoomCode(mode,time,lane=0){
+    if(!PUBLIC_MODES.includes(mode)||!Number.isFinite(Number(time))||
+       !Number.isInteger(lane)||lane<0||lane>=PUBLIC_LANES)
+      throw new Error('Parámetros de emparejamiento no válidos');
+    const bucket=Math.floor(Number(time)/PUBLIC_BUCKET_MS);
+    const seed=`NEXUS-QUEUE-v2:${mode}:${bucket}:${lane}`;
+    let h=2166136261;
+    for(let i=0;i<seed.length;i++){
+      h^=seed.charCodeAt(i);
+      h=Math.imul(h,16777619)>>>0;
+    }
+    let code='';
+    for(let i=0;i<6;i++){
+      h=(h+0x9e3779b9)>>>0;
+      h=Math.imul(h^(h>>>16),0x85ebca6b)>>>0;
+      h=Math.imul(h^(h>>>13),0xc2b2ae35)>>>0;
+      h=(h^(h>>>16))>>>0;
+      code+=alphabet[h%alphabet.length];
+    }
+    return code;
+  }
+  function publicRoomCandidates(mode,now=Date.now()){
+    if(!PUBLIC_MODES.includes(mode))throw new Error('Modo de partida no válido');
+    const bucket=Math.floor(Number(now)/PUBLIC_BUCKET_MS);
+    const codes=[];
+    for(let offset=PUBLIC_LOOKBACK_BUCKETS;offset>=0;offset--){
+      for(let lane=0;lane<PUBLIC_LANES;lane++)
+        codes.push(publicRoomCode(mode,(bucket-offset)*PUBLIC_BUCKET_MS,lane));
+    }
+    return [...new Set(codes)];
+  }
   function publicMatchDeadline(room) {
     if(room?.tipoSala!=='rapida')return null;
     const online=Object.values(room.jugadores||{})
@@ -122,5 +157,5 @@
     const normalized=safeName(value).normalize('NFKC').toLocaleLowerCase('es').replace(/\s+/g,' ');
     return Array.from(new TextEncoder().encode(normalized),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
-  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,PUBLIC_MODES,QUICK_COUNTDOWN_MS,publicMatchDeadline,publicShouldStart,publicCanJoin,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
+  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,PUBLIC_MODES,QUICK_COUNTDOWN_MS,PUBLIC_LANES,PUBLIC_BUCKET_MS,publicRoomCode,publicRoomCandidates,publicMatchDeadline,publicShouldStart,publicCanJoin,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
 })(typeof window !== 'undefined' ? window : globalThis);

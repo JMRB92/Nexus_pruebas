@@ -143,12 +143,14 @@ test('la interfaz pública mantiene las salas privadas y el índice no expone la
  assert.ok(html.includes('id="pantalla-emparejamiento"'));
  assert.ok(html.includes('id="btn-crear-partida"'));
  assert.ok(html.includes('id="btn-unirse-partida"'));
- assert.ok(app.includes('emparejamientos/'));
+ assert.equal(app.includes('emparejamientos/'),false);
  assert.ok(app.includes('Core.publicMatchDeadline'));
  assert.ok(app.includes('Core.publicCanJoin'));
- assert.ok(rules.emparejamientos.$mode.$code['.write'].includes("creadorUid"));
- assert.ok(!JSON.stringify(rules.emparejamientos).includes('manos'));
- assert.ok(!JSON.stringify(rules.emparejamientos).includes('mazo'));
+ assert.equal(Object.hasOwn(rules,'emparejamientos'),false);
+ assert.ok(app.includes('Core.publicRoomCandidates'));
+ assert.ok(app.includes('Core.publicRoomCode'));
+ assert.ok(app.includes('options.candidateCode'));
+ assert.ok(app.includes('Core.publicShouldStart(data,serverNow())'));
 });
 
 test('inicio público automático solo cuando toca: duelo inmediato y rápida después de 60 s',()=>{
@@ -167,4 +169,27 @@ test('inicio público automático solo cuando toca: duelo inmediato y rápida de
   room.jugadores.b.conectado=true;
   room.estado='jugando';
   assert.equal(Core.publicShouldStart(room,180000),false);
+});
+
+test('códigos públicos deterministas, separados por modo y con formato válido',()=>{
+ const now=Date.now(),a=Core.publicRoomCandidates('rapida',now),b=Core.publicRoomCandidates('duelo',now);
+ assert.equal(a.length,Core.PUBLIC_LANES*4);
+ assert.equal(b.length,Core.PUBLIC_LANES*4);
+ assert.equal(new Set([...a,...b]).size,a.length+b.length);
+ assert.ok(a.every(code=>/^[A-HJ-NP-Z2-9]{6}$/.test(code)));
+ assert.ok(b.every(code=>/^[A-HJ-NP-Z2-9]{6}$/.test(code)));
+ assert.ok(a.includes(Core.publicRoomCode('rapida',now,0)));
+ assert.ok(!b.includes(Core.publicRoomCode('rapida',now,0)));
+ const minute=now+1000;
+ if(Math.floor(now/Core.PUBLIC_BUCKET_MS)===Math.floor(minute/Core.PUBLIC_BUCKET_MS))
+   assert.equal(Core.publicRoomCode('duelo',now,3),Core.publicRoomCode('duelo',minute,3));
+});
+test('búsqueda sin permisos adicionales y sin mensajes técnicos en la interfaz',()=>{
+ const app=readFileSync('app.js','utf8');
+ const html=readFileSync('index.html','utf8');
+ assert.equal(app.includes('emparejamientos/'),false);
+ assert.equal(app.includes('El índice de partidas públicas'),false);
+ assert.equal(app.includes('Publica el apartado'),false);
+ assert.ok(app.includes('No hemos podido conectar con otros jugadores.'));
+ assert.ok(html.includes('NEXUS · v1.20'));
 });
