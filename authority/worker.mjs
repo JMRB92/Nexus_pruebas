@@ -133,7 +133,17 @@ async function parseBody(request){
 }
 export class NexusRoom {
   constructor(ctx,env){this.ctx=ctx;this.env=env}
+  async deleteExpiredRoom(){
+    if(typeof this.ctx.storage.deleteAll==='function')await this.ctx.storage.deleteAll();
+    else if(typeof this.ctx.storage.delete==='function')await this.ctx.storage.delete('room');
+    else await this.ctx.storage.put('room',null);
+  }
   async schedule(room,now=Date.now()){
+    if(room.status==='closed'){
+      const limit=room.createdAt+(publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS);
+      await this.ctx.storage.setAlarm(Math.max(now+100,limit));
+      return;
+    }
     if(room.status==='waiting'){
       const limit=room.createdAt+(publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS);
       const nextMarks=[limit];
@@ -212,6 +222,9 @@ export class NexusRoom {
           p.uid!==room.hostUid&&!p.reentryBlocked);
         if(!original)error('No hay un jugador desconectado con ese nombre',409);
         room.reentryRequests=room.reentryRequests||{};
+        const previous=room.reentryRequests[uid];
+        if(previous?.status==='pending'&&previous.expiresAt>now)
+          return respond({status:'pending',expiresAt:previous.expiresAt},200,origin);
         room.reentryRequests[uid]={uid,name:original.name,originalUid:original.uid,
           status:'pending',createdAt:now,expiresAt:now+REENTRY_TTL_MS};
         await this.ctx.storage.put('room',room);
@@ -354,9 +367,18 @@ export class NexusRoom {
     const room=await this.ctx.storage.get('room');
     if(!room)return;
     const now=Date.now();
+    if(room.status==='closed'){
+      const limit=room.createdAt+(publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS);
+      if(now>=limit)await this.deleteExpiredRoom();
+      else await this.schedule(room,now);
+      return;
+    }
     if(room.status==='waiting'){
       const waitLimit=publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS;
-      if(now-room.createdAt>=waitLimit){room.status='closed';await this.ctx.storage.put('room',room);return;}
+      if(now-room.createdAt>=waitLimit){
+        room.status='closed';await this.ctx.storage.put('room',room);
+        await this.deleteExpiredRoom();return;
+      }
       // Detectar cierres de pestañas o conexiones perdidas sin confiar en
       // el estado de presencia escrito por un navegador.
       for(const p of room.players)
@@ -380,6 +402,7 @@ export class NexusRoom {
     if(room.status==='finished'){
       if(now>=rematchDeadline(room)){
         room.status='closed';await this.ctx.storage.put('room',room);
+        await this.schedule(room,now);
       }else await this.schedule(room,now);
       return;
     }
