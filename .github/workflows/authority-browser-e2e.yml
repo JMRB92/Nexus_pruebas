@@ -7,6 +7,7 @@ on:
       - .github/workflows/authority-browser-e2e.yml
       - authority-ui.mjs
       - authority-config.js
+      - scripts/prepare-authority-config.mjs
       - authority/client.mjs
       - authority/worker.mjs
       - authority/game-engine.mjs

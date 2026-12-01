@@ -20,7 +20,7 @@ function run(vars){
 test('configuración sin Worker continúa operativa, pero no anuncia seguridad',()=>{
  const r=run({});
  assert.equal(r.code,0,r.stderr);
- assert.ok(r.content.includes('NEXUS_AUTHORITY_ENDPOINT=""'));
+ assert.ok(r.content.includes('window.NEXUS_AUTHORITY_ENDPOINT||""'));
 });
 test('URL HTTPS bien formada activa el modo autoritativo en el artefacto',()=>{
  const r=run({NEXUS_AUTHORITY_URL:'https://nexus-authority-pruebas.example.workers.dev/'});

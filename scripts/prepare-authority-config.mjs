@@ -14,6 +14,6 @@ if(raw){
 if(process.env.NEXUS_REQUIRE_AUTHORITY==='true'&&!url)
   throw new Error('El despliegue seguro exige NEXUS_AUTHORITY_URL configurada');
 const source='/* Configuración pública generada por el flujo de pruebas. Nunca incluye secretos. */\n'+
-  'window.NEXUS_AUTHORITY_ENDPOINT='+JSON.stringify(url)+';\n';
+  'window.NEXUS_AUTHORITY_ENDPOINT='+(url?JSON.stringify(url):'(window.NEXUS_AUTHORITY_ENDPOINT||"")')+';\n';
 writeFileSync('authority-config.js',source,'utf8');
 console.log(url?'NEXUS: frontend conectado al Worker HTTPS de pruebas':'NEXUS: sin Worker configurado; no declarar el modo actual como seguro');
