@@ -13,7 +13,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Validar módulos seguros
+      - name: Validar módulos seguros y toda la suite
         run: |
           node --check authority/game-engine.mjs
+          node --check authority/worker.mjs
           node --test authority/*.test.mjs
+      - name: Compilar servidor Cloudflare sin desplegarlo
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nexus-authority-bundle
