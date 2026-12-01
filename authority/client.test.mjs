@@ -55,3 +55,64 @@ test('no incorpora datos de terceros en respuestas fallidas',async()=>{
  });
  await assert.rejects(client.state('ABC234'),/No perteneces a esta partida/);
 });
+
+test('cliente seguro: solicitudes de revancha, reingreso, control de pausa y apertura',async()=>{
+ const {client,calls}=adapter();
+ await client.requestReentry('ABC234','Jugador');
+ await client.reentryStatus('ABC234');
+ await client.resolveReentry('ABC234','new-uid',true);
+ await client.setReentryOpen('ABC234',false);
+ await client.requestRematch('ABC234');
+ await client.startRematch('ABC234');
+ await client.pause('ABC234',true);
+ assert.deepEqual(calls.map(x=>new URL(x.url).pathname),[
+  '/rooms/ABC234/reentry-request','/rooms/ABC234/reentry-status',
+  '/rooms/ABC234/reentry-resolve','/rooms/ABC234/reentry-config',
+  '/rooms/ABC234/rematch-request','/rooms/ABC234/rematch-start',
+  '/rooms/ABC234/pause'
+ ]);
+ assert.deepEqual(JSON.parse(calls[2].body),{requesterUid:'new-uid',accept:true});
+ assert.deepEqual(JSON.parse(calls[3].body),{open:false});
+ assert.deepEqual(JSON.parse(calls[6].body),{paused:true});
+ assert.throws(()=>client.resolveReentry('ABC234','',true));
+ assert.throws(()=>client.setReentryOpen('ABC234','si'));
+});
+test('búsqueda de partidas públicas sin directorio ni lectura de salas privadas',async()=>{
+ const calls=[];
+ const client=new NexusAuthorityClient({
+  endpoint:'https://staging.nexus.example',getIdToken:async()=> 'a.b.c',
+  fetcher:async(url,request)=>{
+   calls.push({url,method:request.method,body:request.body});
+   const mode=url.endsWith('/availability')?'availability':'other';
+   const code=new URL(url).pathname.split('/')[2];
+   if(mode==='availability')
+    return {ok:true,status:200,json:async()=>({
+      available:code==='ABC234',mode:'rapida',count:1,maxPlayers:8
+    })};
+   return {ok:true,status:200,json:async()=>({code,status:'waiting',players:[]})};
+  }
+ });
+ const found=await client.findPublic('rapida','Ana',['ABC245','ABC234'],['ABC255']);
+ assert.equal(found.code,'ABC234');
+ assert.equal(calls.filter(x=>x.url.endsWith('/join')).length,1);
+ assert.equal(calls.filter(x=>x.url.endsWith('/create')).length,0);
+ assert.ok(calls.every(x=>!x.url.includes('/salas/')));
+ const cancelled=await client.findPublic('rapida','Ana',['ABC234'],['ABC255'],{
+  shouldContinue:()=>false
+ });
+ assert.equal(cancelled,null);
+});
+test('cuando no existe sala pública, la crea en una plaza determinista',async()=>{
+ const calls=[];
+ const client=new NexusAuthorityClient({
+  endpoint:'https://staging.nexus.example',getIdToken:async()=> 'a.b.c',
+  fetcher:async(url,request)=>{
+   calls.push(new URL(url).pathname);
+   if(url.endsWith('/availability'))return {ok:true,status:200,json:async()=>({available:false})};
+   return {ok:true,status:201,json:async()=>({code:'ABC255',status:'waiting',players:[]})};
+  }
+ });
+ const created=await client.findPublic('duelo','Ana',['ABC234'],['ABC255']);
+ assert.equal(created.code,'ABC255');
+ assert.deepEqual(calls,['/rooms/ABC234/availability','/rooms/ABC255/create']);
+});
