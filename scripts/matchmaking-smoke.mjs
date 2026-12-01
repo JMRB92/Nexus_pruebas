@@ -85,9 +85,23 @@ try{
       assert(live.maxJugadores===(mode==='duelo'?2:8),'El aforo de la modalidad es incorrecto');
       if(mode==='duelo')assert(Core.publicShouldStart(live,Date.now()),'El duelo no está preparado para empezar');
       else{
-        const deadline=Core.publicMatchDeadline(live);
-        assert(Number.isFinite(deadline)&&deadline>Date.now(),'No se ha fijado la espera de un minuto');
-        assert(!Core.publicShouldStart(live,deadline-1)&&Core.publicShouldStart(live,deadline),'Cuenta atrás de 60 s errónea');
+        if(who===a){
+          const beforeMarker={...live,versionCreacion:'1.21'};
+          assert(!Core.publicShouldStart(beforeMarker,Date.now()+65000),
+            'No se debe comenzar antes de fijar la hora en Firebase');
+          console.log('Fijando cuenta atrás rápida en Firebase');
+          await db(code,'inicioRapidaEn',a,{method:'PUT',body:timestamp});
+        }
+        const latest=(await db(code,'',who)).data;
+        assert(Number(latest.inicioRapidaEn)>0,'La cuenta atrás no se guardó en Firebase');
+        const deadline=Core.publicMatchDeadline(latest);
+        assert(deadline===Number(latest.inicioRapidaEn)+60000,'El minuto no es exacto');
+        const secured={...latest,versionCreacion:'1.21'};
+        assert(!Core.publicShouldStart(secured,deadline-1)&&Core.publicShouldStart(secured,deadline),
+          'La cuenta atrás fija de 60 segundos no se respeta');
+        secured.jugadores[b.uid].conectado=false;
+        assert(Core.publicMatchDeadline(secured)===deadline,'La desconexión cambió el plazo fijo');
+        assert(!Core.publicShouldStart(secured,deadline),'No debe iniciarse sin rivales conectados');
       }
     }
     console.log('8/8 Iniciando la partida con dos usuarios');
