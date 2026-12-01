@@ -1,29 +1,70 @@
-name: Desplegar servidor seguro de NEXUS — SOLO pruebas (manual)
+name: Desplegar servidor seguro NEXUS — SOLO pruebas (manual)
 on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: write
 jobs:
   deploy-staging:
     runs-on: ubuntu-latest
     environment: nexus-staging
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Comprobar y probar el motor autoritativo
+      - name: Validar las 27 cartas, partidas y aislamiento antes de desplegar
         run: |
           node --check authority/worker.mjs
+          node --check authority/game-engine.mjs
           node --test authority/*.test.mjs
-      - name: Comprobar credenciales Cloudflare para PRUEBAS
+      - name: Verificar credenciales de Cloudflare para PRUEBAS
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Faltan las credenciales de Cloudflare para nexus-staging. No se ha desplegado ningún servidor."
+            echo "::error::Faltan CLOUDFLARE_API_TOKEN y/o CLOUDFLARE_ACCOUNT_ID en secretos de GitHub. No se ha desplegado ningún servidor."
             exit 1
           fi
       - name: Desplegar únicamente el Worker NEXUS authority pruebas
+        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 deploy --name nexus-authority-pruebas
+        run: |
+          set -o pipefail
+          npx --yes wrangler@4 deploy --name nexus-authority-pruebas | tee /tmp/nexus-authority-deploy.log
+          URL=$(grep -Eo 'https://[a-zA-Z0-9._-]+\.workers\.dev' /tmp/nexus-authority-deploy.log | tail -1 || true)
+          if [ -z "$URL" ]; then
+            echo "::error::No se ha podido determinar la URL pública HTTPS del Worker desplegado."
+            exit 1
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "::notice::Servidor exclusivo de pruebas desplegado en $URL"
+      - name: Verificar CORS y rechazo a usuarios sin sesión
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          OPTIONS=$(curl --fail-with-body --connect-timeout 8 --max-time 20 -sS -o /dev/null -w '%{http_code}' \
+            -X OPTIONS -H 'Origin: https://jmrb92.github.io' \
+            -H 'Access-Control-Request-Method: GET' "$URL/rooms/ABC234")
+          if [ "$OPTIONS" != "204" ]; then
+            echo "::error::La autoridad no responde correctamente a CORS"
+            exit 1
+          fi
+          ANON=$(curl --connect-timeout 8 --max-time 20 -sS -o /dev/null -w '%{http_code}' \
+            -H 'Origin: https://jmrb92.github.io' "$URL/rooms/ABC234")
+          if [ "$ANON" != "401" ]; then
+            echo "::error::La API no rechaza correctamente las solicitudes sin autenticación"
+            exit 1
+          fi
+      - name: Guardar URL del Worker para que Pages active el modo seguro
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          if gh variable set NEXUS_AUTHORITY_URL --body "$URL"; then
+            echo "URL segura guardada como variable pública NEXUS_AUTHORITY_URL"
+            gh workflow run pages.yml --ref main || echo "::warning::Ejecuta manualmente Publicar NEXUS en pruebas para activar la URL"
+          else
+            echo "::warning::Configura NEXUS_AUTHORITY_URL=$URL en Variables de Actions y vuelve a publicar las pruebas"
+          fi
