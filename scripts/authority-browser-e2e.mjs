@@ -114,6 +114,15 @@ try{
  const untrusted=await call(stranger,code,'GET');
  assert.equal(untrusted.status,403);
  assert.equal(JSON.stringify(untrusted.body).includes('Nexus QA Host'),false);
+ const forgedUid=await stranger.evaluate(async input=>{
+  const jwt=await firebase.auth().currentUser.getIdToken();
+  const response=await fetch('https://nexus-authority.test/rooms/'+input.code,{
+   headers:{Authorization:'Bearer '+jwt,'x-nexus-verified-uid':input.hostUid}
+  });
+  return {status:response.status,body:await response.json()};
+ },{code,hostUid:hostAuth.uid});
+ assert.equal(forgedUid.status,403,'Un JWT válido no permite suplantar otro UID con cabeceras');
+ assert.equal(JSON.stringify(forgedUid.body).includes('Nexus QA Host'),false);
  const privateDiscovery=await call(stranger,code,'GET','availability');
  assert.equal(privateDiscovery.body.available,false);
  console.log('5/9 Extraño no obtiene nombres, cartas, puntuación ni detalles privados');
