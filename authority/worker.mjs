@@ -132,7 +132,17 @@ async function parseBody(request){
   return value;
 }
 export class NexusRoom {
-  constructor(ctx,env){this.ctx=ctx;this.env=env}
+  constructor(ctx,env){
+    this.ctx=ctx;this.env=env;
+    this.serial=Promise.resolve();
+  }
+  // Serialize mutations and alarm events for the same room. Firebase token
+  // verification happens at the Worker edge, before entering this queue.
+  runExclusive(operation){
+    const next=this.serial.then(operation,operation);
+    this.serial=next.then(()=>undefined,()=>undefined);
+    return next;
+  }
   async deleteExpiredRoom(){
     if(typeof this.ctx.storage.deleteAll==='function')await this.ctx.storage.deleteAll();
     else if(typeof this.ctx.storage.delete==='function')await this.ctx.storage.delete('room');
@@ -171,7 +181,8 @@ export class NexusRoom {
       if(deadlines.length)await this.ctx.storage.setAlarm(Math.max(now+100,Math.min(...deadlines)));
     }
   }
-  async fetch(request){
+  fetch(request){return this.runExclusive(()=>this.handleRequest(request))}
+  async handleRequest(request){
     const uid=request.headers.get('x-nexus-verified-uid');
     if(!uid)return respond({error:'Autenticación requerida'},401);
     const url=new URL(request.url),parts=url.pathname.split('/').filter(Boolean);
@@ -363,7 +374,8 @@ export class NexusRoom {
       return respond(view(room,uid),200,origin);
     }catch(e){return respond({error:e.message||'Operación no disponible'},e.status||500,origin)}
   }
-  async alarm(){
+  alarm(){return this.runExclusive(()=>this.handleAlarm())}
+  async handleAlarm(){
     const room=await this.ctx.storage.get('room');
     if(!room)return;
     const now=Date.now();
