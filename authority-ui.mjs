@@ -546,6 +546,10 @@ export async function bootAuthorityUI(){
   initializationComplete=true;
   const endpoint=window.NEXUS_AUTHORITY_ENDPOINT;
   if(!endpoint)throw new Error('El modo seguro no dispone de servidor configurado');
+  // En modo seguro no se ejecuta la inicialización de app.js heredado.
+  // Solo inicializar Firebase Auth; no abrir RTDB ni leer manos compartidas.
+  if(!window.firebase.apps.length)
+    window.firebase.initializeApp(window.FIREBASE_CONFIG);
   auth=window.firebase.auth();
   client=new NexusAuthorityClient({
     endpoint,getIdToken:async()=> (await user()).getIdToken()
