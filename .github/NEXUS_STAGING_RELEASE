@@ -1,0 +1,5 @@
+NEXUS v1.21 staging release request
+Production requested by user: 2026-12-01
+Test repository head when requested: c00c3cf6d1037e989ba3a9b3c42793826c0ead52
+Action: Deploy nexus-authority-pruebas, E2E remote with Firebase Auth, only then activate test UI.
+DO NOT deploy JMRB92/NEXUS before successful secure staging.
