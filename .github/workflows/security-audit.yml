@@ -1,0 +1,19 @@
+name: Auditoría de seguridad Firebase — NEXUS pruebas
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/security-audit.mjs
+      - .github/workflows/security-audit.yml
+permissions:
+  contents: read
+jobs:
+  security-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comprobar script
+        run: node --check scripts/security-audit.mjs
+      - name: Auditar confidencialidad e integridad con tres usuarios en salas temporales
+        run: node scripts/security-audit.mjs
