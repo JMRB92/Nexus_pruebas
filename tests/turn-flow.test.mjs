@@ -236,3 +236,41 @@ test('búsqueda pública caduca y se da margen a desconexiones',()=>{
  assert.ok(app.includes('closeExpiredPublicLobby'));
  assert.ok(app.includes("const timerOption=publicMode?'60'"));
 });
+
+test('reparto sin duplicados de cartas para 2–8 jugadores en 400 partidas',()=>{
+ for(let players=2;players<=8;players++){
+   const official=Core.cardsForPlayers(players);
+   assert.equal(new Set(official).size,official.length);
+   for(let iteration=0;iteration<50;iteration++){
+     const deck=Core.shuffle(official);
+     assert.equal(deck.length,players===2?16:27);
+     assert.equal(new Set(deck).size,deck.length);
+     const burned=deck.pop(),hands={},uids=[];
+     for(let i=0;i<players;i++){
+       const uid='u'+i;uids.push(uid);hands[uid]=[{id:deck.pop()}];
+     }
+     const g={estado:'jugando',turnoUid:uids[0],cartaRobada:false,cartaJugada:false,mazo:deck,manos:hands};
+     assert.equal(Core.beginTurn(g),true);
+     assert.equal(Core.beginTurn(g),false);
+     assert.equal(g.manos[uids[0]].length,2);
+     const cards=[burned,...deck,...Object.values(hands).flat()].map(x=>x?.id||x);
+     assert.equal(new Set(cards).size,official.length);
+   }
+ }
+});
+test('desempates y bonificación final con ganador forzoso',()=>{
+ const players=[{uid:'a'},{uid:'b'},{uid:'c'}];
+ const hands={a:[{value:4,id:'42'}],b:[{value:5,id:'51'}],c:[]};
+ const standard=Core.roundWinners(players,hands);
+ assert.deepEqual(standard.winners.map(x=>x.uid),['b']);
+ const tie=Core.roundWinners(players,hands,'a');
+ assert.deepEqual(tie.winners.map(x=>x.uid),['a','b']);
+ const forced=Core.roundWinners(players,hands,'a','b');
+ assert.deepEqual(forced.winners.map(x=>x.uid),['b']);
+});
+test('normalización de nombres y límite de caracteres',()=>{
+ assert.equal(Core.nameKey('  ÁLEX  '),Core.nameKey('A\u0301lex'));
+ assert.throws(()=>Core.safeName('<script>'));
+ assert.throws(()=>Core.safeName(''));
+ assert.equal(Core.safeName('Jugador 2'),'Jugador 2');
+});

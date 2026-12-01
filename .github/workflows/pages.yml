@@ -23,7 +23,7 @@ jobs:
         run: |
           node --check app.js
           node --check nexus-core.js
-          node --test tests/turn-flow.test.mjs
+          node --test tests/*.test.mjs
           node --check service-worker.js
           node --check firebase-config.js
           python3 -m json.tool firebase-rules.json >/dev/null
