@@ -15,7 +15,7 @@ function room(){
  return new NexusRoom({storage},{ALLOWED_ORIGIN:'https://jmrb92.github.io'});
 }
 async function ask(instance,uid,method,action='',data={}){
- const req=new Request('https://nexus-authority.example/rooms/ABC123'+(action?'/'+action:''),{
+ const req=new Request('https://nexus-authority.example/rooms/ABC234'+(action?'/'+action:''),{
   method,headers:{'x-nexus-verified-uid':uid,'Content-Type':'application/json'},
   body:method==='GET'?undefined:JSON.stringify(data)
  });
