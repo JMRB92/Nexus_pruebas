@@ -275,7 +275,7 @@ async function playCard(id){
   const candidates=g.players.filter(p=>p.uid!==uid&&p.cardsCount>0&&!p.protected);
   const targetOptions=(id==='01'?g.players.filter(p=>p.uid!==uid&&p.cardsCount>0):candidates)
     .map(p=>({value:p.uid,label:p.name}));
-  const needsTarget=id==='01'||(value===1)||(value===2)||(value===3)||
+  const needsTarget=id==='01'||(value===1&&id!=='18')||(value===2)||(value===3)||
     value===5||id==='61'||id==='71'||id==='91';
   if(id==='33'){
     const rule=await choose('Zevran: ¿qué carta se elimina?',[
@@ -297,7 +297,7 @@ async function playCard(id){
         else return;
       }
     }
-    if(value===1){
+    if(value===1&&id!=='18'){
       const guesses=[0,2,3,4,5,6,7,8,9].filter(n=>id!=='13'||n!==8);
       const picked=await choose('Adivina el valor de la carta del rival',
         guesses.map(n=>({value:String(n),label:String(n)})));
