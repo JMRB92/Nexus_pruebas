@@ -7,6 +7,11 @@ on:
       - .github/workflows/authority-browser-e2e.yml
       - authority-ui.mjs
       - authority-config.js
+      - authority/client.mjs
+      - authority/worker.mjs
+      - authority/game-engine.mjs
+      - authority/catalog.mjs
+      - index.html
 permissions:
   contents: read
 jobs:
