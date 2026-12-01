@@ -187,3 +187,12 @@ test('la misma solicitud de reingreso no puede prorrogar su caducidad',async()=>
  assert.equal(first.status,'pending');
  assert.equal(second.expiresAt,first.expiresAt);
 });
+
+test('un código privado y uno inexistente muestran exactamente el mismo resumen público',async()=>{
+ const absent=fixture(),privateRoom=fixture();
+ await privateRoom.create('privada');
+ const a=await absent.req('outside','availability');
+ const b=await privateRoom.req('outside','availability');
+ assert.deepEqual(a,{status:200,body:{available:false}});
+ assert.deepEqual(a,b);
+});
