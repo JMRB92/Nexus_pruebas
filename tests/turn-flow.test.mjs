@@ -56,3 +56,34 @@ test('interfaz: sin botones manuales y con aviso integrado y color propio',()=>{
  assert.ok(css.includes('nexus-your-turn'));
  assert.ok(app.includes('recoverCompletedTurn'));
 });
+
+test('sala sin aforo elegido: iniciar con 2 conectados y permitir hasta 8',()=>{
+  const roster=count=>Object.fromEntries(Array.from({length:count},(_,i)=>['u'+i,{conectado:true}]));
+  assert.equal(Core.MAX_PLAYERS,8);
+  assert.equal(Core.canStartWithPlayers(roster(1)),false);
+  assert.equal(Core.canStartWithPlayers(roster(2)),true);
+  assert.equal(Core.canStartWithPlayers(roster(4)),true);
+  assert.equal(Core.canStartWithPlayers(roster(8)),true);
+  assert.equal(Core.canStartWithPlayers(roster(9)),false);
+  const offline=roster(3);offline.u1.conectado=false;
+  assert.equal(Core.canStartWithPlayers(offline),false);
+});
+test('mazo especial de dos, mazo completo desde tres jugadores',()=>{
+  assert.equal(Core.cardsForPlayers(2).length,16);
+  assert.equal(Core.cardsForPlayers(3).length,27);
+  assert.equal(Core.cardsForPlayers(8).length,27);
+});
+test('temporizadores de 1 y 2 minutos y compatibilidad antigua',()=>{
+  assert.equal(Core.turnDurationMs(60000),60000);
+  assert.equal(Core.turnDurationMs(120000),120000);
+  assert.equal(Core.turnDurationMs(undefined),120000);
+  assert.equal(Core.turnDurationMs(45000),120000);
+  const app=readFileSync('app.js','utf8');
+  const html=readFileSync('index.html','utf8');
+  assert.equal(html.includes('id="numero-jugadores"'),false);
+  assert.ok(html.includes('value="60"')&&html.includes('value="120"'));
+  assert.ok(app.includes('maxJugadores:Core.MAX_PLAYERS'));
+  assert.ok(app.includes('Core.canStartWithPlayers(data.jugadores)'));
+  assert.ok(app.includes('Core.turnDurationMs(g.duracionTurnoMs)'));
+  assert.equal(app.includes('g.tiempoRestanteMs=120000'),false);
+});

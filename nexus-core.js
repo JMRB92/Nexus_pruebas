@@ -1,7 +1,15 @@
-/* NEXUS v1.16 — utilidades puras. Sin Firebase ni efectos secundarios. */
+/* NEXUS v1.17 — utilidades puras. Sin Firebase ni efectos secundarios. */
 (function (root) {
   'use strict';
   const ROOM_TTL_MS = 48 * 60 * 60 * 1000;
+  const MAX_PLAYERS = 8;
+  function canStartWithPlayers(players) {
+    const participants = Object.values(players || {});
+    return participants.length >= 2 && participants.length <= MAX_PLAYERS &&
+      participants.every(player => player && player.conectado === true);
+  }
+  // Salas antiguas sin duración explícita mantienen sus 2 minutos.
+  function turnDurationMs(value) { return Number(value) === 60000 ? 60000 : 120000; }
   const REMATCH_MS = 10 * 60 * 1000;
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const allCardIds = Object.freeze(['01','02','11','12','13','14','15','16','17','18','21','22','23','31','32','33','41','42','43','51','52','61','62','71','72','81','91']);
@@ -86,5 +94,5 @@
     const normalized=safeName(value).normalize('NFKC').toLocaleLowerCase('es').replace(/\s+/g,' ');
     return Array.from(new TextEncoder().encode(normalized),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
-  root.NexusCore = Object.freeze({beginTurn,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
+  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
 })(typeof window !== 'undefined' ? window : globalThis);

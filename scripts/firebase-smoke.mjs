@@ -54,8 +54,8 @@ try{
   assert(existing.data===null,'Colisión de código: no se modificará una sala existente');
   const room={
     codigo:code,creadorUid:a.uid,versionCreacion:'prueba-integracion-1.15',
-    numeroPartida:1,maxJugadores:2,puntosObjetivo:5,
-    temporizadorActivo:false,reingresoAbierto:true,estado:'esperando',
+    numeroPartida:1,maxJugadores:8,puntosObjetivo:5,
+    temporizadorActivo:true,duracionTurnoMs:60000,reingresoAbierto:true,estado:'esperando',
     creadaEn:timestamp,asientos:{'1':{uid:a.uid,creadaEn:timestamp}},
     nombresReservados:{[key(nameA)]:{uid:a.uid,creadaEn:timestamp}},
     jugadores:{[a.uid]:{uid:a.uid,nombre:nameA,conectado:true,slot:'1',unidoEn:timestamp}}
@@ -65,6 +65,7 @@ try{
   console.log('3/6 Segundo usuario leyendo sala');
   const data=(await db('',b)).data;
   assert(data&&data.estado==='esperando'&&data.creadorUid===a.uid,'El invitado no puede leer');
+  assert(data.maxJugadores===8&&data.duracionTurnoMs===60000&&data.temporizadorActivo,'Sala mal configurada para 8 plazas y 1 minuto');
   console.log('4/6 Segundo usuario reservando plaza y nombre');
   await db('asientos/2',b,{method:'PUT',body:{uid:b.uid,creadaEn:timestamp}});
   await db('nombresReservados/'+key(nameB),b,{method:'PUT',body:{uid:b.uid,creadaEn:timestamp}});

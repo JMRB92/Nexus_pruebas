@@ -1,4 +1,4 @@
-/* NEXUS v1.16 — robo automático, turnos fluidos, sincronización y seguridad defensiva.
+/* NEXUS v1.17 — sala abierta para 2–8 y reloj de 1–2 minutos.
    Firebase Spark + GitHub Pages. La lógica del navegador NO es antifraude total. */
 (() => {
   "use strict";
@@ -602,7 +602,7 @@
     if(!room) return;
     $("codigo-sala").textContent=room.codigo;
     const players=playersOf();
-    $("estado-lobby").textContent=`${players.length} de ${room.maxJugadores} jugadores`;
+    $("estado-lobby").textContent=`${players.length} jugadores · máximo ${room.maxJugadores||Core.MAX_PLAYERS}`;
     const list=$("lista-jugadores"); list.replaceChildren();
     players.forEach(p=>{
       const li=document.createElement("li"), name=document.createElement("span");
@@ -617,10 +617,10 @@
     });
     renderHostTakeover();
     const host=room.creadorUid===user?.uid, connected=players.filter(p=>p.conectado===true).length;
-    const canStart=connected>=2 && connected===players.length;
+    const canStart=Core.canStartWithPlayers(room.jugadores);
     $("btn-iniciar-partida").disabled=!(host && canStart && room.estado==="esperando");
     $("btn-iniciar-partida").textContent=host?"Iniciar partida":"Esperando al anfitrión";
-    $("estado-partida").textContent=host?(connected<2?"Se necesitan al menos dos jugadores conectados.":connected!==players.length?"Hay jugadores desconectados. Deben volver o salir de la sala antes de empezar.":"Todos los participantes están conectados. Puedes iniciar."):"El anfitrión iniciará la partida cuando todos estén conectados.";
+    $("estado-partida").textContent=host?(connected<2?"Se necesitan al menos dos jugadores conectados.":connected!==players.length?"Hay jugadores desconectados. Deben volver o salir de la sala antes de empezar.":"Todos están aquí. Pulsa Iniciar partida: el mazo se adapta a los jugadores presentes."):"El anfitrión iniciará la partida cuando todos estén conectados.";
     showScreen("pantalla-lobby");
   }
   function makeDeck(playerCount=0) {
@@ -780,14 +780,14 @@
       const victim=g.turnoUid;
       if(!victim||!data.jugadores[victim])return;
       const elapsed=serverNow()-Number(g.turnoStartedAt||serverNow());
-      if(elapsed<Number(g.tiempoRestanteMs??120000))return;
+      if(elapsed<Number(g.tiempoRestanteMs??Core.turnDurationMs(g.duracionTurnoMs)))return;
       if(!g.cartaJugada){
         const before=structuredClone(g);
         g.manos[victim]=[];g.cartaJugada=true;g.cartaRobada=true;
         const name=data.jugadores[victim].nombre||'El jugador';
-        addHistoryEntry(g,`${name} agotó los dos minutos y queda eliminado de la ronda.`,'effect');
+        addHistoryEntry(g,`${name} agotó su tiempo (${Core.turnDurationMs(g.duracionTurnoMs)/60000} min) y queda eliminado de la ronda.`,'effect');
         g.eventoVisual={id:Date.now()+Math.random(),tipo:'ataque',texto:`${name} agotó el tiempo y queda eliminado de la ronda.`};
-        await commitGame(before,g,latest=>latest.turnoUid===victim && !latest.cartaJugada && latest.estado==='jugando' && !latest.partidaPausada && serverNow()-Number(latest.turnoStartedAt||serverNow())>=Number(latest.tiempoRestanteMs??120000),actionContext);
+        await commitGame(before,g,latest=>latest.turnoUid===victim && !latest.cartaJugada && latest.estado==='jugando' && !latest.partidaPausada && serverNow()-Number(latest.turnoStartedAt||serverNow())>=Number(latest.tiempoRestanteMs??Core.turnDurationMs(latest.duracionTurnoMs)),actionContext);
       }
       // También recupera el caso de cierre entre eliminación y avance de turno.
       if(isGameContextCurrent(actionContext))await endTurn(false,victim);
@@ -802,8 +802,8 @@
     pause.disabled=room?.creadorUid!==user?.uid||!!game.reaccionZevran;
     pause.title=pause.disabled?'Solo el anfitrión puede pausar la partida.':'';
     if(!active){label.textContent='';return;}
-    if(game.partidaPausada){label.textContent=`PARTIDA PAUSADA · Quedaban ${formatClock(Number(game.tiempoRestanteMs||120000))}`;return;}
-    const elapsed=serverNow()-Number(game.turnoStartedAt||serverNow()),left=Math.max(0,Number(game.tiempoRestanteMs??120000)-elapsed);
+    if(game.partidaPausada){label.textContent=`PARTIDA PAUSADA · Quedaban ${formatClock(Number(game.tiempoRestanteMs??Core.turnDurationMs(game.duracionTurnoMs)))}`;return;}
+    const elapsed=serverNow()-Number(game.turnoStartedAt||serverNow()),left=Math.max(0,Number(game.tiempoRestanteMs??Core.turnDurationMs(game.duracionTurnoMs))-elapsed);
     label.textContent=`Tiempo restante: ${formatClock(left)}`;
     if(game.reaccionZevran){label.textContent='Ataque en reacción · Zevran';return;}
     if(left<=0&&room?.jugadores?.[user?.uid]&&!Core.expired(room.creadaEn,serverNow())&&!temporarilyOffline())handleTimeout();
@@ -817,7 +817,7 @@
       if(!g||!g.temporizadorActivo||g.estado==='finalizada')return;
       if(g.reaccionZevran)throw new Error('Espera a que se resuelva Zevran antes de pausar.');
       const before=structuredClone(g);
-      if(!g.partidaPausada){const elapsed=serverNow()-Number(g.turnoStartedAt||serverNow());g.tiempoRestanteMs=Math.max(0,Number(g.tiempoRestanteMs??120000)-elapsed);g.partidaPausada=true;}
+      if(!g.partidaPausada){const elapsed=serverNow()-Number(g.turnoStartedAt||serverNow());g.tiempoRestanteMs=Math.max(0,Number(g.tiempoRestanteMs??Core.turnDurationMs(g.duracionTurnoMs))-elapsed);g.partidaPausada=true;}
       else {g.partidaPausada=false;g.turnoStartedAt=serverNow();}
       addHistoryEntry(g,g.partidaPausada?'La partida se ha pausado.':'La partida se ha reanudado.');
       await commitGame(before,g,latest=>latest.estado==='jugando',actionContext);
@@ -930,11 +930,11 @@
         const participants=Object.entries(data.jugadores||{})
           .filter(([uid,p])=>p?.conectado===true && data.solicitudesRevancha?.[uid]?.solicitada===true)
           .map(([uid,p])=>({...p,uid}));
-        if(participants.length<2){rejection='Se necesitan dos jugadores conectados que hayan solicitado revancha.';return;}
+        if(participants.length<2||participants.length>Core.MAX_PLAYERS){rejection='Se necesitan entre 2 y 8 jugadores conectados que hayan solicitado revancha.';return;}
         const deck=Core.shuffle(makeDeck(participants.length)),burned=deck.pop(),hands={},scores={};
         participants.forEach(player=>{hands[player.uid]=[deck.pop()];scores[player.uid]=0;});
         const first=participants[Core.integerBelow(participants.length)];
-        const game={ronda:1,mazo:deck,manos:hands,puntos:scores,turnoUid:first.uid,cartaRobada:false,cartaJugada:false,jugadas:[],historial:[],eliminados:{},cartaQuemada:burned,temporizadorActivo:!!data.temporizadorActivo,tiempoRestanteMs:120000,turnoStartedAt:serverNow(),partidaPausada:false,estado:'jugando',version:0};
+        const game={ronda:1,mazo:deck,manos:hands,puntos:scores,turnoUid:first.uid,cartaRobada:false,cartaJugada:false,jugadas:[],historial:[],eliminados:{},cartaQuemada:burned,temporizadorActivo:!!data.temporizadorActivo,duracionTurnoMs:Core.turnDurationMs(data.duracionTurnoMs),tiempoRestanteMs:Core.turnDurationMs(data.duracionTurnoMs),turnoStartedAt:serverNow(),partidaPausada:false,estado:'jugando',version:0};
         addHistoryEntry(game,`Nueva partida. Empieza ${first.nombre}.`);
         if(!Core.beginTurn(game))throw new Error('No se pudo repartir la segunda carta inicial.');
         // Eliminamos índices transitorios de quienes no aceptaron la revancha;
@@ -1043,7 +1043,7 @@
           if(g&&g.turnoUid===oldUid){
             const alive=Object.values(data.jugadores||{}).filter(p=>p.uid!==oldUid&&(g.manos?.[p.uid]||[]).length);
             if(alive.length){g.turnoUid=alive[0].uid;g.cartaRobada=false;g.cartaJugada=false;
-              if(g.temporizadorActivo){g.tiempoRestanteMs=120000;g.turnoStartedAt=serverNow();}
+              if(g.temporizadorActivo){g.tiempoRestanteMs=Core.turnDurationMs(g.duracionTurnoMs);g.turnoStartedAt=serverNow();}
               Core.beginTurn(g);
             }
           }
@@ -1281,8 +1281,11 @@
     let stage='validar datos',createdCode=null;
     try {
       const name=Core.safeName($('nombre-creador').value);
-      const max=Number($('numero-jugadores').value),target=Number($('puntos-objetivo').value);
-      if(!Number.isInteger(max)||max<2||max>8)throw new Error('Elige entre 2 y 8 jugadores.');
+      const target=Number($('puntos-objetivo').value);
+      const timerOption=$('temporizador-activo')?.value||'no';
+      const timerOn=timerOption!=='no';
+      const turnDuration=Core.turnDurationMs(timerOption==='60'?60000:120000);
+      if(!['no','60','120'].includes(timerOption))throw new Error('Elige un temporizador válido.');
       if(!Number.isInteger(target)||target<1||target>20)throw new Error('El objetivo debe estar entre 1 y 20 puntos.');
       stage='autenticación anónima';
       await ensureUser();
@@ -1293,7 +1296,7 @@
       // /salas/CODIGO. Nunca se cambia por set() a ciegas: evita colisiones.
       for(let i=0;i<10&&!createdCode;i++) {
         const candidate=randomCode(),ref=db.ref(`salas/${candidate}`);
-        const data={codigo:candidate,creadorUid:user.uid,versionCreacion:'1.15',numeroPartida:1,maxJugadores:max,puntosObjetivo:target,temporizadorActivo:$('temporizador-activo')?.value==='si',reingresoAbierto:true,estado:'esperando',creadaEn:firebase.database.ServerValue.TIMESTAMP,asientos:{'1':{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},nombresReservados:{[Core.nameKey(name)]:{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},jugadores:{[user.uid]:{uid:user.uid,nombre:name,conectado:true,slot:'1',unidoEn:firebase.database.ServerValue.TIMESTAMP}}};
+        const data={codigo:candidate,creadorUid:user.uid,versionCreacion:'1.17',numeroPartida:1,maxJugadores:Core.MAX_PLAYERS,puntosObjetivo:target,temporizadorActivo:timerOn,duracionTurnoMs:turnDuration,reingresoAbierto:true,estado:'esperando',creadaEn:firebase.database.ServerValue.TIMESTAMP,asientos:{'1':{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},nombresReservados:{[Core.nameKey(name)]:{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},jugadores:{[user.uid]:{uid:user.uid,nombre:name,conectado:true,slot:'1',unidoEn:firebase.database.ServerValue.TIMESTAMP}}};
         stage=`transacción en /salas/${candidate}`;
         const claim=await ref.transaction(previous=>previous===null?data:undefined,undefined,false);
         if(claim.committed)createdCode=candidate;
@@ -1459,13 +1462,14 @@
         if(!data||data.creadorUid!==context.uid){problem='Solo el anfitrión puede comenzar.';return;}
         if(data.estado!=='esperando'||Core.expired(data.creadaEn,serverNow())){problem='La sala no está disponible.';return;}
         const players=Object.values(data.jugadores||{});
-        if(players.filter(p=>p.conectado===true).length<2){problem='Se necesitan al menos dos jugadores conectados.';return;}
-        if(players.some(p=>p.conectado!==true)){problem='Hay jugadores desconectados. Deben volver o salir antes de empezar.';return;}
+        if(players.length<2){problem='Se necesitan al menos dos jugadores conectados.';return;}
+        if(players.length>Core.MAX_PLAYERS){problem='Máximo 8 jugadores por partida.';return;}
+        if(!Core.canStartWithPlayers(data.jugadores)){problem='Hay jugadores desconectados. Deben volver o salir antes de empezar.';return;}
         const deck=Core.shuffle(makeDeck(players.length)),burned=deck.pop(),hands={},scores={};
         players.forEach(player=>{hands[player.uid]=[deck.pop()];scores[player.uid]=0;});
         const first=players[Core.integerBelow(players.length)];
-        const game={ronda:1,mazo:deck,manos:hands,puntos:scores,turnoUid:first.uid,cartaRobada:false,cartaJugada:false,jugadas:[],historial:[],eliminados:{},cartaQuemada:burned,temporizadorActivo:!!data.temporizadorActivo,tiempoRestanteMs:120000,turnoStartedAt:serverNow(),partidaPausada:false,estado:'jugando',version:0};
-        addHistoryEntry(game,`La partida ha comenzado. Empieza ${first.nombre||'el primer jugador'}.`);
+        const game={ronda:1,mazo:deck,manos:hands,puntos:scores,turnoUid:first.uid,cartaRobada:false,cartaJugada:false,jugadas:[],historial:[],eliminados:{},cartaQuemada:burned,temporizadorActivo:!!data.temporizadorActivo,duracionTurnoMs:Core.turnDurationMs(data.duracionTurnoMs),tiempoRestanteMs:Core.turnDurationMs(data.duracionTurnoMs),turnoStartedAt:serverNow(),partidaPausada:false,estado:'jugando',version:0};
+        addHistoryEntry(game,`La partida comienza con ${players.length} jugadores. Empieza ${first.nombre||'el primer jugador'}.`);
         if(!Core.beginTurn(game))throw new Error('No se pudo repartir la segunda carta inicial.');
         data.estado='jugando';data.juego=game;return cleanFirebaseValue(data);
       },undefined,false);
@@ -1903,7 +1907,7 @@
       if(!g||g.estado!=='jugando'||g.turnoUid!==actingUid) throw new Error("No es tu turno."); if(g.partidaPausada)throw new Error("La partida está pausada.");
       if(g.reaccionZevran)throw new Error('Debe resolverse la reacción de Zevran antes de continuar.');
       if(proxyAfterZevranUid && (!g.ultimaResolucionPublica?.reaccionZevranResuelta || !data.jugadores?.[user?.uid]))throw new Error('No está autorizada la recuperación de esta reacción.');
-      if(timeoutVictimUid && (!g.temporizadorActivo || !data?.jugadores?.[user?.uid] || serverNow()-Number(g.turnoStartedAt||serverNow())<Number(g.tiempoRestanteMs??120000))) throw new Error('El turno todavía no ha agotado su tiempo.');
+      if(timeoutVictimUid && (!g.temporizadorActivo || !data?.jugadores?.[user?.uid] || serverNow()-Number(g.turnoStartedAt||serverNow())<Number(g.tiempoRestanteMs??Core.turnDurationMs(g.duracionTurnoMs)))) throw new Error('El turno todavía no ha agotado su tiempo.');
       if(!g.cartaJugada) throw new Error("Debe jugarse una carta antes de terminar el turno.");
       const before=structuredClone(g);
       const lastResolution=g.ultimaResolucionPublica||g.eventoVisual||null;
@@ -1913,7 +1917,7 @@
       const next=candidates[0] || aliveNow[0] || players[(index+1+players.length)%Math.max(players.length,1)];
       if(!next) throw new Error("No hay jugadores disponibles para continuar la partida.");
       addHistoryEntry(g,`${(data.jugadores[actingUid]||{}).nombre||"El jugador"} termina su turno. Ahora juega ${(next||{}).nombre||"el siguiente jugador"}.`);
-      g.turnoUid=next.uid; g.cartaRobada=false; g.cartaJugada=false; if(g.temporizadorActivo){g.tiempoRestanteMs=120000;g.turnoStartedAt=serverNow();}
+      g.turnoUid=next.uid; g.cartaRobada=false; g.cartaJugada=false; if(g.temporizadorActivo){g.tiempoRestanteMs=Core.turnDurationMs(g.duracionTurnoMs);g.turnoStartedAt=serverNow();}
       // La protección dura hasta que vuelve a empezar el turno de ese jugador.
       if(g.protegidos?.[next.uid]) delete g.protegidos[next.uid];
       // Cada jugador mantiene una carta en la mano. Las cartas jugadas quedan visibles en la mesa.
@@ -1944,13 +1948,13 @@
             const newDeck=Core.shuffle(makeDeck(players.length)), newHands={};
             g.cartaQuemada=newDeck.pop();
             players.forEach(p=>{newHands[p.uid]=[newDeck.pop()];});
-            g.mazo=newDeck;g.manos=newHands;g.cartaRobada=false;g.cartaJugada=false;g.jugadas=[];g.protegidos={};g.apuestasTheon={};g.eliminados={};g.forcedWinnerUid=null;g.bonusFinalUid=null;g.turnoUid=players[Core.integerBelow(players.length)].uid;if(g.temporizadorActivo){g.tiempoRestanteMs=120000;g.turnoStartedAt=serverNow();g.partidaPausada=false;}
+            g.mazo=newDeck;g.manos=newHands;g.cartaRobada=false;g.cartaJugada=false;g.jugadas=[];g.protegidos={};g.apuestasTheon={};g.eliminados={};g.forcedWinnerUid=null;g.bonusFinalUid=null;g.turnoUid=players[Core.integerBelow(players.length)].uid;if(g.temporizadorActivo){g.tiempoRestanteMs=Core.turnDurationMs(g.duracionTurnoMs);g.turnoStartedAt=serverNow();g.partidaPausada=false;}
           }
         } else {
           addHistoryEntry(g,'La ronda termina en empate; no se asigna punto.','round');
           g.eventoVisual={...(lastResolution||{}),id:Date.now()+Math.random(),tipo:'ronda',cartaQuemada:g.cartaQuemada||null,texto:`${lastResolution?.texto||'Se ha resuelto la última carta jugada.'}\n\nFin de ronda: la ronda termina en empate. Nadie suma puntos.`,puntuaciones:{...(g.puntos||{})}};
           g.ronda=(g.ronda||1)+1;const newDeck=Core.shuffle(makeDeck(players.length)),newHands={};g.cartaQuemada=newDeck.pop();players.forEach(p=>newHands[p.uid]=[newDeck.pop()]);
-          g.mazo=newDeck;g.manos=newHands;g.cartaRobada=false;g.cartaJugada=false;g.jugadas=[];g.protegidos={};g.apuestasTheon={};g.eliminados={};g.forcedWinnerUid=null;g.bonusFinalUid=null;g.turnoUid=players[Core.integerBelow(players.length)].uid;if(g.temporizadorActivo){g.tiempoRestanteMs=120000;g.turnoStartedAt=serverNow();g.partidaPausada=false;}
+          g.mazo=newDeck;g.manos=newHands;g.cartaRobada=false;g.cartaJugada=false;g.jugadas=[];g.protegidos={};g.apuestasTheon={};g.eliminados={};g.forcedWinnerUid=null;g.bonusFinalUid=null;g.turnoUid=players[Core.integerBelow(players.length)].uid;if(g.temporizadorActivo){g.tiempoRestanteMs=Core.turnDurationMs(g.duracionTurnoMs);g.turnoStartedAt=serverNow();g.partidaPausada=false;}
         }
       }
       // IMPORTANTE: comprobar el fin de ronda ANTES de robar.
@@ -2048,7 +2052,6 @@
     });
     $("btn-volver-inicio-crear").addEventListener("click",()=>{++autoResumeEpoch;cancelPendingReentry(true);showScreen("pantalla-inicio");});
     $("btn-volver-inicio-unirse").addEventListener("click",()=>{++autoResumeEpoch;cancelPendingReentry(true);showScreen("pantalla-inicio");});
-    $("numero-jugadores").addEventListener("change",()=>{$("puntos-objetivo").value=Number($("numero-jugadores").value)<=4?5:3;});
     $("btn-generar-partida").addEventListener("click",createRoom); $("btn-pausar")?.addEventListener("click",togglePause);
     $("btn-unirse").addEventListener("click",joinRoom);
     $("codigo-partida").addEventListener("input",e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);});
