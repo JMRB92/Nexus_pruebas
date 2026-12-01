@@ -82,7 +82,7 @@ test('temporizadores de 1 y 2 minutos y compatibilidad antigua',()=>{
   const html=readFileSync('index.html','utf8');
   assert.equal(html.includes('id="numero-jugadores"'),false);
   assert.ok(html.includes('value="60"')&&html.includes('value="120"'));
-  assert.ok(app.includes('maxJugadores:Core.MAX_PLAYERS'));
+  assert.ok(app.includes("maxJugadores:publicMode==='duelo'?2:Core.MAX_PLAYERS"));
   assert.ok(app.includes('Core.canStartWithPlayers(data.jugadores)'));
   assert.ok(app.includes('Core.turnDurationMs(g.duracionTurnoMs)'));
   assert.equal(app.includes('g.tiempoRestanteMs=120000'),false);
@@ -106,7 +106,7 @@ test('inicio sin botón de efectos y sala con un único botón Invitar jugadores
 
 test('emparejamiento público: solo salas abiertas con plazas y anfitrión conectado',()=>{
   const roster=(num,connected=true)=>Object.fromEntries(
-    Array.from({length:num},(_,i)=>['u'+i,{nombre:'Jugador '+i,uid:'u'+i,conectado,unidoEn:1000+i*1000}]));
+    Array.from({length:num},(_,i)=>['u'+i,{nombre:'Jugador '+i,uid:'u'+i,conectado:connected,unidoEn:1000+i*1000}]));
   const now=100000;
   const room=(mode,num)=>({tipoSala:mode,estado:'esperando',
     creadaEn:50000,creadorUid:'u0',maxJugadores:mode==='duelo'?2:8,
