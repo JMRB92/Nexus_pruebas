@@ -90,9 +90,32 @@ try{
         assert(!Core.publicShouldStart(live,deadline-1)&&Core.publicShouldStart(live,deadline),'Cuenta atrás de 60 s errónea');
       }
     }
-    console.log('OK '+mode+': encuentro, reservas, entrada e inicio esperado verificados');
+    console.log('8/8 Iniciando la partida con dos usuarios');
+    const beforeStart=await db(code,'',a,{etag:true});
+    const live=beforeStart.data;
+    const cards=Core.cardsForPlayers(2).map(id=>({id,value:Number(id[0]),name:'Carta de prueba'}));
+    const burned=cards.pop(),hands={},scores={};
+    for(const id of [a.uid,b.uid]){hands[id]=[cards.pop()];scores[id]=0;}
+    const game={
+      ronda:1,mazo:cards,manos:hands,puntos:scores,turnoUid:a.uid,
+      cartaRobada:false,cartaJugada:false,jugadas:[],historial:[],
+      eliminados:{},cartaQuemada:burned,temporizadorActivo:false,
+      duracionTurnoMs:120000,tiempoRestanteMs:120000,turnoStartedAt:Date.now(),
+      partidaPausada:false,estado:'jugando',version:0
+    };
+    assert(Core.beginTurn(game),'El primer jugador no recibió la segunda carta');
+    live.estado='jugando';live.juego=game;
+    await db(code,'',a,{method:'PUT',body:live,match:beforeStart.etag||'null_etag'});
+    for(const who of [a,b]){
+      const started=(await db(code,'',who)).data;
+      assert(started?.estado==='jugando'&&started?.juego?.cartaRobada===true,
+        'El participante no pudo acceder a la partida iniciada');
+      assert(started.juego.manos[a.uid].length===2,'El primer jugador no tiene dos cartas');
+      assert(started.juego.manos[b.uid].length===1,'La mano del invitado es incorrecta');
+    }
+    console.log('OK '+mode+': descubrimiento, entrada e inicio real verificados');
   }
-  console.log('ÉXITO: ambos modos funcionan con las reglas Firebase existentes');
+  console.log('ÉXITO: ambos modos se descubren, permiten entrar e iniciar con las reglas Firebase existentes');
 }catch(error){
   console.error('FALLO DE INTEGRACIÓN:',error.message);
   process.exitCode=1;
