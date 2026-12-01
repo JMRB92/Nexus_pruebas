@@ -1,0 +1,19 @@
+name: Verificar emparejamiento Firebase — NEXUS pruebas
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/matchmaking-smoke.mjs
+      - .github/workflows/matchmaking-smoke.yml
+permissions:
+  contents: read
+jobs:
+  verify-matchmaking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar script
+        run: node --check scripts/matchmaking-smoke.mjs
+      - name: Probar cola pública con dos usuarios anónimos
+        run: node scripts/matchmaking-smoke.mjs
