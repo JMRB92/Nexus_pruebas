@@ -157,7 +157,7 @@
   function fail(op, err) {
     console.error(`[${op}]`, err?.code || "", err?.message || err, err);
     const code=String(err?.code||'').toLowerCase();
-    if(code.includes('permission_denied'))say(`${op}: Firebase ha rechazado la operación por permisos. Comprueba las reglas de seguridad publicadas.`);
+    if(code.includes('permission_denied'))say(`${op}: No se ha podido completar la acción. Inténtalo de nuevo.`);
     else if(code.includes('network')||code.includes('disconnected'))say(`${op}: No hay conexión. Comprueba Internet y vuelve a intentarlo.`);
     else if(code.startsWith('auth/'))say(`${op}: Error de autenticación. Reabre la aplicación.`);
     else say(`${op}: ${String(err?.message||err||'Operación no disponible').slice(0,240)}`);
@@ -310,7 +310,7 @@
   async function commitGame(before, next, guard, context) {
     if(!isGameContextCurrent(context))
       throw new Error('La acción pertenece a una sala o sesión anterior. Se ha cancelado sin alterar la partida actual.');
-    if(temporarilyOffline())throw new Error('No hay conexión con Firebase. Espera a que se restablezca antes de jugar.');
+    if(temporarilyOffline())throw new Error('Se ha perdido la conexión. Espera a que vuelva antes de jugar.');
     if(Core.expired(room?.creadaEn,serverNow()))
       throw new Error('La sala ya ha cumplido 48 horas y no acepta jugadas.');
     const expected=Number(before.version||0);
@@ -1402,10 +1402,10 @@
         // La sala ya está creada; no afirmar lo contrario ni intentar crear otra.
         say(`La sala ${createdCode} se ha creado, pero no se pudo abrir. Recarga la página y utiliza ese código.`);
       }else if(permissionDenied(e)){
-        const message=`PERMISO DENEGADO en ${stage}. La operación necesita permisos de lectura y escritura en Firebase Realtime Database. Comprueba que el entorno de pruebas tiene reglas Firebase compatibles con esta versión; no publiques reglas candidatas sin validación. Comprueba que Authentication → Anónimo esté activado. Subir las reglas a GitHub no actualiza Firebase.`;
+        const message='No se ha podido crear la sala. Vuelve a intentarlo en unos instantes.';
         say(message);creationError(message);
       }else if(String(e?.code||'')==='auth/operation-not-allowed'){
-        const message='La autenticación anónima está desactivada en Firebase. Actívala en Firebase Console → Authentication → Método de acceso → Anónimo.';
+        const message='No se ha podido conectar. Cierra y vuelve a abrir la aplicación.';
         say(message);creationError(message);
       }else{
         fail('Error al crear la sala',e);
@@ -1515,7 +1515,7 @@
           }
           if(savedPlayer?.uid===user.uid){
             listen(code);
-            if(!options.quiet)say('Se ha recuperado tu incorporación: Firebase había guardado el jugador antes de perder la respuesta.');
+            if(!options.quiet)say('Te has unido correctamente a la partida.');
             return true;
           }
           if(readConfirmed){
@@ -1536,7 +1536,7 @@
       if(options.quiet){console.warn('NEXUS: sala pública descartada',code,joinStage,e?.message||e);return false;}
       if(permissionDenied(e)){
         console.error('NEXUS: permiso denegado al unirse', {paso:joinStage,codigo:code},e);
-        say(`Firebase ha denegado "${joinStage}". Las reglas de Realtime Database publicadas pueden no coincidir con las de NEXUS v1.15. Consulta firebase-rules.json y revisa sus permisos en Firebase Console.`);
+        say('No se ha podido entrar en la sala. Comprueba que sigue disponible y vuelve a intentarlo.');
       } else fail(`Error al unirse a la sala (${joinStage})`,e);
     }
     finally{busy=false;$('btn-unirse').disabled=false;}
@@ -2275,8 +2275,8 @@
   }
   function renderConnectionStatus(){
     if(!user)setStatus('Iniciando sesión…');
-    else if(realtimeConnected)setStatus('Firebase conectado','ok');
-    else setStatus('Sin conexión a la base de datos','bad');
+    else if(realtimeConnected)setStatus('Conectado','ok');
+    else setStatus('Sin conexión','bad');
   }
   function boot() {
     try {
@@ -2345,7 +2345,7 @@
       $('btn-ultimo-resultado')?.classList.toggle('hidden',!lastResult);
       if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(location.protocol))
         navigator.serviceWorker.register('service-worker.js').catch(e=>console.warn('Servicio offline no disponible',e));
-      console.log("NEXUS v1.14 cargado.");
+      console.log("NEXUS v1.20 cargado.");
     } catch(e) {setStatus("Error de configuración","bad");fail("No se pudo iniciar la aplicación",e);}
   }
   document.addEventListener("DOMContentLoaded",boot);
