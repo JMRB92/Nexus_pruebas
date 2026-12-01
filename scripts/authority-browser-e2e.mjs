@@ -5,7 +5,14 @@ import {chromium} from 'playwright';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const website='https://jmrb92.github.io/Nexus_pruebas/';
-const authority='https://nexus-authority.test';
+const isRemote=Boolean(process.env.NEXUS_E2E_REMOTE_URL);
+const authority=(process.env.NEXUS_E2E_REMOTE_URL||'https://nexus-authority.test').replace(/\/$/,'');
+if(isRemote){
+ const endpoint=new URL(authority);
+ if(endpoint.protocol!=='https:'||!endpoint.hostname.endsWith('.workers.dev')||
+    endpoint.pathname!=='/'||endpoint.search||endpoint.hash||endpoint.username||endpoint.password)
+  throw new Error('Solo se admite el Worker HTTPS de pruebas en workers.dev');
+}
 const cfg=readFileSync('firebase-config.js','utf8');
 const apiKey=cfg.match(/apiKey\s*:\s*"([^"]+)"/)?.[1];
 if(!apiKey)throw Error('No existe una API key pública Firebase para pruebas');
@@ -14,8 +21,8 @@ const pages=[],tokens=[],errors=[],legacyDatabaseRequests=[];
 let code=null;
 async function setup(){
  const context=await browser.newContext();
- await context.addInitScript({content:"window.NEXUS_AUTHORITY_ENDPOINT='https://nexus-authority.test';"});
- await context.route(/^https:\/\/nexus-authority\.test\/.*/,async route=>{
+ await context.addInitScript({content:'window.NEXUS_AUTHORITY_ENDPOINT='+JSON.stringify(authority)+';'});
+ if(!isRemote)await context.route(/^https:\/\/nexus-authority\.test\/.*/,async route=>{
   try{
    const request=route.request(),url=new URL(request.url());
    const headers=new Headers(request.headers());
@@ -91,12 +98,12 @@ async function auth(page){
 async function call(page,code,method,action='',body){
  return page.evaluate(async input=>{
   const jwt=await firebase.auth().currentUser.getIdToken();
-  const response=await fetch('https://nexus-authority.test/rooms/'+input.code+(input.action?'/'+input.action:''),{
+  const response=await fetch(input.authority+'/rooms/'+input.code+(input.action?'/'+input.action:''),{
    method:input.method,headers:{Authorization:'Bearer '+jwt,'Content-Type':'application/json'},
    body:input.body===undefined?undefined:JSON.stringify(input.body)
   });
   return {status:response.status,body:await response.json()};
- },{code,method,action,body});
+ },{code,method,action,body,authority});
 }
 try{
  console.log('1/9 Iniciando interfaz segura en dos contextos Chromium independientes');
@@ -142,11 +149,11 @@ try{
  assert.equal(JSON.stringify(untrusted.body).includes('Nexus QA Host'),false);
  const forgedUid=await stranger.evaluate(async input=>{
   const jwt=await firebase.auth().currentUser.getIdToken();
-  const response=await fetch('https://nexus-authority.test/rooms/'+input.code,{
+  const response=await fetch(input.authority+'/rooms/'+input.code,{
    headers:{Authorization:'Bearer '+jwt,'x-nexus-verified-uid':input.hostUid}
   });
   return {status:response.status,body:await response.json()};
- },{code,hostUid:hostAuth.uid});
+ },{code,hostUid:hostAuth.uid,authority});
  assert.equal(forgedUid.status,403,'Un JWT válido no permite suplantar otro UID con cabeceras');
  assert.equal(JSON.stringify(forgedUid.body).includes('Nexus QA Host'),false);
  const privateDiscovery=await call(stranger,code,'GET','availability');
@@ -202,7 +209,7 @@ try{
   'El modo seguro no puede consultar el Realtime Database heredado');
  console.log('10/11 Sin conexiones a las salas inseguras de Firebase RTDB');
  if(errors.length)throw Error('Errores de navegador: '+errors.join('; ').slice(0,400));
- console.log('11/11 ÉXITO: autoridad local, autenticación real, reingreso, privacidad y antifraude');
+ console.log('11/11 ÉXITO: autoridad '+(isRemote?'Cloudflare REMOTA':'local')+', autenticación real, reingreso, privacidad y antifraude');
 }catch(error){console.error('FALLO E2E SEGURO:',error.stack||error.message);process.exitCode=1}
 finally{
  for(const page of pages)try{await page.goto('about:blank')}catch{}
