@@ -1,11 +1,11 @@
-/* NEXUS v1.18 — invitaciones por enlace y portada simplificada.
+/* NEXUS v1.19 — partidas rápidas, duelos aleatorios y cuenta atrás.
    Firebase Spark + GitHub Pages. La lógica del navegador NO es antifraude total. */
 (() => {
   "use strict";
 
   const $ = id => document.getElementById(id);
   const config = window.FIREBASE_CONFIG;
-  const screens = ["pantalla-inicio","pantalla-crear","pantalla-unirse","pantalla-lobby","pantalla-juego"];
+  const screens = ["pantalla-inicio","pantalla-emparejamiento","pantalla-crear","pantalla-unirse","pantalla-lobby","pantalla-juego"];
   let auth, db, user = null, currentCode = null, roomRef = null, roomCallback = null, statsRef = null, statsCallback = null;
   let room = null, selectedCard = null, busy = false, playCardBusy = false, endTurnBusy = false;
   let catalogDetailReturn = false;
@@ -50,6 +50,9 @@
   const ROOM_LIMIT=3, CREATE_COOLDOWN_MS=20000;
   let serverOffset=0, closingRoom=false, autoDrawInFlight=false;
   let completedTurnKey='', completedTurnFirstSeen=0, completedTurnLastAttempt=0;
+  let matchMode=null,matchmakingEpoch=0,publicStartInFlight=false;
+  const publicStartAttempts=new Map(),publicHostAttempts=new Map();
+  const isPublicMode=mode=>Core.PUBLIC_MODES.includes(mode);
   const indexedFinals = new Set();
   const serverNow=()=>Date.now()+serverOffset;
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -481,6 +484,13 @@
         return;
       }
       const data=snap.val();
+      if(isPublicMode(data.tipoSala)&&data.estado==='cerrada'){
+        detach();room=null;currentCode=null;
+        try{localStorage.removeItem('nexus.ultimaSala');}catch(_){}
+        showScreen('pantalla-inicio');
+        say('La sala pública se ha cerrado. Puedes buscar otra partida.');
+        return;
+      }
       if(Core.shouldDelete(data,serverNow())){
         // Mantener el resultado visible, aunque la contabilización no esté
         // disponible. No abandonar una sala cuya limpieza realmente falló.
@@ -618,10 +628,44 @@
     renderHostTakeover();
     const host=room.creadorUid===user?.uid, connected=players.filter(p=>p.conectado===true).length;
     const canStart=Core.canStartWithPlayers(room.jugadores);
+    const publicMode=isPublicMode(room.tipoSala);
+    $('pantalla-lobby').classList.toggle('is-public',publicMode);
+    $('tipo-sala-publica')?.classList.toggle('hidden',!publicMode);
+    if(publicMode)$('tipo-sala-publica').textContent=room.tipoSala==='duelo'?'⚔ Duelo aleatorio · 2 jugadores':'⚡ Partida rápida · hasta 8 jugadores';
+    $("btn-iniciar-partida").classList.toggle('hidden',publicMode);
     $("btn-iniciar-partida").disabled=!(host && canStart && room.estado==="esperando");
     $("btn-iniciar-partida").textContent=host?"Iniciar partida":"Esperando al anfitrión";
     $("estado-partida").textContent=host?(connected<2?"Se necesitan al menos dos jugadores conectados.":connected!==players.length?"Hay jugadores desconectados. Deben volver o salir de la sala antes de empezar.":"Todos están aquí. Pulsa Iniciar partida: el mazo se adapta a los jugadores presentes."):"El anfitrión iniciará la partida cuando todos estén conectados.";
     showScreen("pantalla-lobby");
+    if(publicMode)updatePublicLobby();
+  }
+  function updatePublicLobby(){
+    if(!room||room.estado!=='esperando'||!isPublicMode(room.tipoSala)||!user||!currentCode)return;
+    const mode=room.tipoSala,players=Object.values(room.jugadores||{});
+    const connected=players.filter(p=>p.conectado===true).length;
+    const ready=Core.canStartWithPlayers(room.jugadores);
+    const now=serverNow(),label=$('estado-partida'),deadline=Core.publicMatchDeadline(room);
+    if(mode==='rapida'){
+      if(deadline===null)label.textContent='Esperando rivales… La cuenta atrás de un minuto comienza cuando se une el segundo jugador.';
+      else if(now<deadline)label.textContent=`Partida rápida · ${connected} jugadores · comienzo en ${formatClock(deadline-now)} (máximo 8).`;
+      else label.textContent=ready?`Iniciando partida con ${connected} jugadores…`:'Cuenta atrás terminada. Esperando que vuelvan los jugadores desconectados o sean retirados.';
+    }else{
+      label.textContent=ready?'Rival encontrado. Iniciando duelo automáticamente…':'Esperando rival. El duelo comienza al entrar el segundo jugador.';
+    }
+    if(room.creadorUid!==user.uid){
+      const takeover=hostTakeoverState(room,user.uid,now);
+      if(takeover?.ready && now-Number(publicHostAttempts.get(currentCode)||0)>=12000){
+        publicHostAttempts.set(currentCode,now);
+        assumeHost().catch(e=>console.warn('Relevo público pendiente',e));
+      }
+      return;
+    }
+    if(!ready||temporarilyOffline())return;
+    if(mode==='rapida'&&(deadline===null||now<deadline))return;
+    if(publicStartInFlight||now-Number(publicStartAttempts.get(currentCode)||0)<6000)return;
+    publicStartAttempts.set(currentCode,now);
+    publicStartInFlight=true;
+    Promise.resolve(startGame()).finally(()=>{publicStartInFlight=false;});
   }
   function makeDeck(playerCount=0) {
     // En partidas de dos jugadores se retiran estas 11 cartas del mazo completo.
@@ -1298,17 +1342,18 @@
     if(!name)return;
     await ref.child(`nombresReservados/${Core.nameKey(name)}`).transaction(old=>old?.uid===uid?null:undefined,undefined,false);
   }
-  async function createRoom() {
-    if(busy)return;
+  async function createRoom(options={}) {
+    if(busy)return null;
+    const publicMode=isPublicMode(options.mode)?options.mode:null;
     cancelPendingReentry(true);
     // Evita que una restauración automática pendiente secuestre la pantalla.
     ++autoResumeEpoch;
     busy=true;say('');creationError('');$('btn-generar-partida').disabled=true;
     let stage='validar datos',createdCode=null;
     try {
-      const name=Core.safeName($('nombre-creador').value);
-      const target=Number($('puntos-objetivo').value);
-      const timerOption=$('temporizador-activo')?.value||'no';
+      const name=Core.safeName(publicMode?options.name:$('nombre-creador').value);
+      const target=publicMode?5:Number($('puntos-objetivo').value);
+      const timerOption=publicMode?'no':($('temporizador-activo')?.value||'no');
       const timerOn=timerOption!=='no';
       const turnDuration=Core.turnDurationMs(timerOption==='60'?60000:120000);
       if(!['no','60','120'].includes(timerOption))throw new Error('Elige un temporizador válido.');
@@ -1322,20 +1367,38 @@
       // /salas/CODIGO. Nunca se cambia por set() a ciegas: evita colisiones.
       for(let i=0;i<10&&!createdCode;i++) {
         const candidate=randomCode(),ref=db.ref(`salas/${candidate}`);
-        const data={codigo:candidate,creadorUid:user.uid,versionCreacion:'1.17',numeroPartida:1,maxJugadores:Core.MAX_PLAYERS,puntosObjetivo:target,temporizadorActivo:timerOn,duracionTurnoMs:turnDuration,reingresoAbierto:true,estado:'esperando',creadaEn:firebase.database.ServerValue.TIMESTAMP,asientos:{'1':{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},nombresReservados:{[Core.nameKey(name)]:{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},jugadores:{[user.uid]:{uid:user.uid,nombre:name,conectado:true,slot:'1',unidoEn:firebase.database.ServerValue.TIMESTAMP}}};
+        const data={codigo:candidate,creadorUid:user.uid,versionCreacion:'1.19',tipoSala:publicMode||'privada',numeroPartida:1,maxJugadores:publicMode==='duelo'?2:Core.MAX_PLAYERS,puntosObjetivo:target,temporizadorActivo:timerOn,duracionTurnoMs:turnDuration,reingresoAbierto:true,estado:'esperando',creadaEn:firebase.database.ServerValue.TIMESTAMP,asientos:{'1':{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},nombresReservados:{[Core.nameKey(name)]:{uid:user.uid,creadaEn:firebase.database.ServerValue.TIMESTAMP}},jugadores:{[user.uid]:{uid:user.uid,nombre:name,conectado:true,slot:'1',unidoEn:firebase.database.ServerValue.TIMESTAMP}}};
         stage=`transacción en /salas/${candidate}`;
         const claim=await ref.transaction(previous=>previous===null?data:undefined,undefined,false);
         if(claim.committed)createdCode=candidate;
       }
       if(!createdCode)throw new Error('No se pudo crear un código de sala único.');
+      if(publicMode){
+        stage='registrar la sala en el directorio público';
+        await db.ref(`emparejamientos/${publicMode}/${createdCode}`).set({
+          modo:publicMode,creadaEn:firebase.database.ServerValue.TIMESTAMP
+        });
+      }
       markSuccessfulCreation();
       stage='mostrar sala';
       listen(createdCode);say('');
       // Registrar estadísticas/índices DESPUÉS de crear y mostrar la sala.
       // Evita reproducir el bloqueo de v1.02 cuando falta una regla auxiliar.
       recordSuccessfulCreation(createdCode).catch(e=>console.warn('NEXUS: error en los índices secundarios',e));
+      return createdCode;
     }catch(e){
       console.error('NEXUS: error al crear sala',stage,e?.code||'',e?.message||e);
+      if(publicMode){
+        if(createdCode){
+          await db.ref(`salas/${createdCode}/estado`).set('cerrada')
+            .catch(error=>console.warn('Cierre de sala pública incompleta pendiente',error));
+        }
+        const msg=permissionDenied(e)
+          ?'Firebase todavía no permite buscar partidas públicas. Publica el apartado emparejamientos de firebase-rules.json en Realtime Database → Reglas.'
+          :String(e?.message||'No se pudo abrir la sala pública.');
+        const status=$('estado-emparejamiento');if(status)status.textContent=msg;
+        say(msg);return null;
+      }
       if(createdCode){
         // La sala ya está creada; no afirmar lo contrario ni intentar crear otra.
         say(`La sala ${createdCode} se ha creado, pero no se pudo abrir. Recarga la página y utiliza ese código.`);
@@ -1350,17 +1413,18 @@
         creationError(String(e?.message||'No se ha podido crear la sala. Comprueba la conexión.'));
       }
     }finally{busy=false;$('btn-generar-partida').disabled=false;}
+    return null;
   }
-  async function joinRoom() {
-    if(busy){say('Hay otra operación en curso. Termina la acción anterior antes de entrar a una sala.');return;}
+  async function joinRoom(options={}) {
+    if(busy){if(!options.quiet)say('Hay otra operación en curso. Termina la acción anterior antes de entrar a una sala.');return false;}
     cancelPendingReentry(true);
     ++autoResumeEpoch;
     const joinEpoch=autoResumeEpoch;
     busy=true;say('');$('btn-unirse').disabled=true;
-    const code=$('codigo-partida').value.trim().toUpperCase();
+    const code=String(options.code??$('codigo-partida').value).trim().toUpperCase();
     let joinStage='comprobar el nombre y el código';
     try {
-      const name=Core.safeName($('nombre-jugador').value);
+      const name=Core.safeName(options.name??$('nombre-jugador').value);
       if(!/^[A-HJ-NP-Z2-9]{6}$/.test(code))throw new Error('El código debe tener 6 caracteres válidos.');
       joinStage='autenticación de Firebase';
       await ensureUser();
@@ -1377,6 +1441,8 @@
         if(!data.estado)throw new Error('No existe la sala o no tienes acceso.');
       }
       if(!data)throw new Error('No existe una sala con ese código.');
+      if(options.mode&&!Core.publicCanJoin(data,options.mode,serverNow()))
+        throw new Error('La sala pública ya está llena, cerrada o ha comenzado.');
       if(Core.expired(data.creadaEn,serverNow())){await deleteRoomIfEligible(code,data);throw new Error('La sala ha caducado a las 48 horas.');}
       const existing=data.jugadores||{};
       // El inicio anónimo se comparte entre pestañas del mismo perfil de navegador.
@@ -1450,8 +1516,8 @@
           }
           if(savedPlayer?.uid===user.uid){
             listen(code);
-            say('Se ha recuperado tu incorporación: Firebase había guardado el jugador antes de perder la respuesta.');
-            return;
+            if(!options.quiet)say('Se ha recuperado tu incorporación: Firebase había guardado el jugador antes de perder la respuesta.');
+            return true;
           }
           if(readConfirmed){
             if(nameReservation)await releasePlayerName(ref,name,user.uid).catch(e=>console.warn('No se pudo liberar la reserva de nombre',e));
@@ -1464,15 +1530,18 @@
         await ref.child(`jugadores/${user.uid}/conectado`).set(true);
       }
       listen(code);
-      if(existing[user.uid])
+      if(existing[user.uid]&&!options.quiet)
         say('Has recuperado tu sesión anterior. Las pestañas normales del mismo navegador no cuentan como jugadores distintos.');
+      return true;
     }catch(e){
+      if(options.quiet){console.warn('NEXUS: sala pública descartada',code,joinStage,e?.message||e);return false;}
       if(permissionDenied(e)){
         console.error('NEXUS: permiso denegado al unirse', {paso:joinStage,codigo:code},e);
         say(`Firebase ha denegado "${joinStage}". Las reglas de Realtime Database publicadas pueden no coincidir con las de NEXUS v1.15. Consulta firebase-rules.json y revisa sus permisos en Firebase Console.`);
       } else fail(`Error al unirse a la sala (${joinStage})`,e);
     }
     finally{busy=false;$('btn-unirse').disabled=false;}
+    return false;
   }
   async function startGame() {
     say('');
@@ -1500,6 +1569,10 @@
         data.estado='jugando';data.juego=game;return cleanFirebaseValue(data);
       },undefined,false);
       if(!result.committed && isGameContextCurrent(context))throw new Error(problem||'La partida ya ha comenzado.');
+      if(result.committed&&isPublicMode(result.snapshot.val()?.tipoSala)){
+        db.ref(`emparejamientos/${result.snapshot.val().tipoSala}/${context.code}`).remove()
+          .catch(e=>console.warn('Índice de sala pública pendiente de limpieza',e));
+      }
     }catch(e){if(isGameContextCurrent(context))fail('No se pudo iniciar la partida',e);}
   }
   async function drawCard() {
@@ -2017,7 +2090,7 @@
     ++roomNavigationEpoch;
     ++autoResumeEpoch;
     // Navegar primero: nunca bloquear el botón por latencia, permisos o desconexión de Firebase.
-    const code=currentCode, uid=user?.uid, oldRef=roomRef;
+    const code=currentCode, uid=user?.uid, oldRef=roomRef,publicMode=room?.tipoSala;
     detach(); currentCode=null; room=null; selectedCard=null;
     expiryAttempts.delete(code);
     try{localStorage.removeItem('nexus.ultimaSala');}catch(_){}
@@ -2043,6 +2116,9 @@
         }
         if(data.creadorUid===uid&&data.estado!=='jugando'){
           await ref.update({estado:'cerrada'});
+          if(isPublicMode(publicMode))
+            await db.ref(`emparejamientos/${publicMode}/${code}`).remove()
+              .catch(e=>console.warn('Índice público sin eliminar',e));
           await db.ref(`usuarioSalas/${uid}/${code}`).remove().catch(()=>{});
         }
       }catch(e){console.warn('La salida visual se completó; no se pudo actualizar la sala en Firebase:',e);}
@@ -2069,6 +2145,11 @@
     $("btn-como-jugar")?.addEventListener("click",()=>$("modal-como-jugar")?.classList.remove("hidden"));
     $("cerrar-reglas")?.addEventListener("click",()=>$("modal-reglas")?.classList.add("hidden"));
     $("cerrar-como-jugar")?.addEventListener("click",()=>$("modal-como-jugar")?.classList.add("hidden"));
+    $('btn-partida-rapida')?.addEventListener('click',()=>openMatchmaking('rapida'));
+    $('btn-duelo-aleatorio')?.addEventListener('click',()=>openMatchmaking('duelo'));
+    $('btn-volver-emparejamiento')?.addEventListener('click',cancelMatchmaking);
+    $('btn-buscar-emparejamiento')?.addEventListener('click',startMatchmaking);
+    $('nombre-emparejamiento')?.addEventListener('keydown',e=>{if(e.key==='Enter')startMatchmaking();});
     $("btn-crear-partida").addEventListener("click",()=>{say("");showScreen("pantalla-crear");});
     $("btn-unirse-partida").addEventListener("click",()=>{say("");showScreen("pantalla-unirse");});
     $('btn-ultimo-resultado')?.addEventListener('click',()=>{
@@ -2161,7 +2242,7 @@
               registerFinishedRoomOnce(currentCode,room).catch(e=>console.warn('Reintento de estadística',e));
           }
         }
-        if(room){renderHostTakeover();checkLiveRoomExpiry();recoverCompletedTurn(room.juego);}
+        if(room){renderHostTakeover();checkLiveRoomExpiry();recoverCompletedTurn(room.juego);if(room.estado==='esperando')updatePublicLobby();}
         updateRematchClock();
       },1000);
       // Algunos navegadores o vistas previas bloquean localStorage. No debe
