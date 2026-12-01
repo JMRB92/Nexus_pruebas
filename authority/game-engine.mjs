@@ -314,3 +314,19 @@ export function applyTimeout(state,random=secureIndex,now=Date.now()){
   s.version++;
   return s;
 }
+
+/* En partidas privadas sin cronómetro, una ausencia prolongada del jugador activo
+ * no puede bloquear la sala indefinidamente. El servidor comprueba la presencia.
+ * Esta operación nunca está expuesta como comando público de un navegador. */
+export function applyAbandonedTurn(state,uid,random=secureIndex,now=Date.now()){
+  assert(state?.status==='playing'&&state.game?.turnUid===uid,'No hay un turno abandonado');
+  assert(!state.game.pending,'Debe resolverse antes la reacción de Zevran');
+  assert(state.turnMs===0,'Solo se omiten turnos sin temporizador');
+  assert(state.players.some(p=>p.uid===uid&&!p.connected),'El jugador sigue conectado');
+  const next=structuredClone(state);
+  next.game.hands[uid]=[];
+  addEvent(next,'El jugador desconectado pierde su turno y queda eliminado de esta ronda.',null,uid);
+  nextTurn(next,uid,random,now);
+  next.version++;
+  return next;
+}

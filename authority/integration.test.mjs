@@ -300,3 +300,22 @@ test('las salas con juego sin temporizador siguen programando alarma de presenci
  assert.ok(alarm>stored.createdAt);
  assert.ok(alarm<=Date.now()+31000);
 });
+
+test('una partida sin cronómetro no se bloquea por un turno desconectado durante dos minutos',async()=>{
+ const fx=fixture();await fx.create();await fx.join('b','Rival');await fx.req('host','start',{});
+ const stored=await fx.storage.get('room');
+ const active=stored.game.game.turnUid;
+ const player=stored.players.find(p=>p.uid===active);
+ player.connected=false;player.disconnectedAt=Date.now()-121000;
+ player.lastSeenAt=player.disconnectedAt;
+ stored.game.players.find(p=>p.uid===active).connected=false;
+ await fx.storage.put('room',stored);
+ await fx.server.alarm();
+ const next=await fx.storage.get('room');
+ assert.equal(next.game.version,1);
+ assert.ok(next.game.game.history.some(entry=>entry.text.includes('desconectado')));
+ assert.ok(next.game.game.round>=2);
+ assert.equal(next.status,'playing');
+ const later=(await fx.req('host')).body;
+ assert.equal(later.game.version,1);
+});

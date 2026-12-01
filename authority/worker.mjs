@@ -1,6 +1,6 @@
 /* NEXUS Trusted Authority (pruebas): Cloudflare Worker + SQLite Durable Object.
    Código aislado de producción; se activará solo tras despliegue y migración del cliente. */
-import {createMatch,projectForPlayer,applyGameAction,applyTimeout} from './game-engine.mjs';
+import {createMatch,projectForPlayer,applyGameAction,applyTimeout,applyAbandonedTurn} from './game-engine.mjs';
 const JWK_URL='https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const textEncoder=new TextEncoder();
 let jwksCache=null,jwksCachedUntil=0;
@@ -56,6 +56,7 @@ const publicMode=mode=>mode==='rapida'||mode==='duelo';
 const PUBLIC_WAIT_LIMIT_MS=15*60*1000;
 const ROOM_WAIT_LIMIT_MS=48*60*60*1000;
 const HEARTBEAT_GRACE_MS=30000;
+const DISCONNECTED_TURN_GRACE_MS=2*60*1000;
 const REENTRY_TTL_MS=5*60*1000;
 const REMATCH_WINDOW_MS=10*60*1000;
 function syncConnected(room){
@@ -182,6 +183,11 @@ export class NexusRoom {
         const g=room.game.game;
         if(g.pending)deadlines.push(g.pending.expiresAt);
         else if(room.turnMs>0)deadlines.push(g.turnStartedAt+room.turnMs);
+        else{
+          const active=room.players.find(p=>p.uid===g.turnUid);
+          if(active&&!active.connected&&Number.isFinite(active.disconnectedAt))
+            deadlines.push(active.disconnectedAt+DISCONNECTED_TURN_GRACE_MS);
+        }
       }
       for(const request of Object.values(room.reentryRequests||{}))
         if(request.status==='pending')deadlines.push(request.expiresAt);
@@ -457,8 +463,14 @@ export class NexusRoom {
         const game=room.game;
         const due=game.game.pending?.expiresAt||
           (room.turnMs>0?game.game.turnStartedAt+room.turnMs:Infinity);
-        if(now>=due){
-          room.game=applyTimeout(game,undefined,now);
+        const current=room.players.find(p=>p.uid===game.game.turnUid);
+        const abandoned=room.turnMs===0&&!game.game.pending&&
+          current&&!current.connected&&Number.isFinite(current.disconnectedAt)&&
+          now>=current.disconnectedAt+DISCONNECTED_TURN_GRACE_MS;
+        if(abandoned||now>=due){
+          room.game=abandoned
+            ?applyAbandonedTurn(game,current.uid,undefined,now)
+            :applyTimeout(game,undefined,now);
           room.status=room.game.status;
           if(room.status==='finished'){
             room.finishedAt=now;
