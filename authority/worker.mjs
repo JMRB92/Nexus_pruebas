@@ -66,8 +66,11 @@ function syncConnected(room){
   }
 }
 function rematchDeadline(room){
-  if(!room.rematch?.firstAt)return room.createdAt+ROOM_WAIT_LIMIT_MS;
-  return Math.min(room.createdAt+ROOM_WAIT_LIMIT_MS,room.rematch.firstAt+REMATCH_WINDOW_MS);
+  // La ventana de revancha no puede permanecer abierta 48 horas si nadie pide otra partida.
+  // Primera solicitud fija el plazo de 10 minutos y no lo prorrogan solicitudes repetidas.
+  const finished=Number(room.finishedAt||room.createdAt);
+  const first=Number(room.rematch?.firstAt)||0;
+  return Math.max(finished,first)+REMATCH_WINDOW_MS;
 }
 function changePlayerIdentity(match,oldUid,newUid){
   if(!match||oldUid===newUid)return;
@@ -150,9 +153,8 @@ export class NexusRoom {
   }
   async schedule(room,now=Date.now()){
     if(room.status==='closed'){
-      const limit=room.createdAt+(publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS);
-      await this.ctx.storage.setAlarm(Math.max(now+100,limit));
-      return;
+      // Los estados finalizados no permanecen retenidos después de caducar.
+      await this.deleteExpiredRoom();return;
     }
     if(room.status==='waiting'){
       const limit=room.createdAt+(publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS);
@@ -170,7 +172,12 @@ export class NexusRoom {
       return;
     }
     if(room.status==='playing'){
-      const deadlines=[];
+      const deadlines=[room.createdAt+ROOM_WAIT_LIMIT_MS];
+      // Vigilar presencia incluso en partidas sin límite de tiempo.
+      for(const player of room.players){
+        if(player.connected&&Number.isFinite(player.lastSeenAt))
+          deadlines.push(player.lastSeenAt+HEARTBEAT_GRACE_MS);
+      }
       if(!room.paused&&room.game?.status==='playing'){
         const g=room.game.game;
         if(g.pending)deadlines.push(g.pending.expiresAt);
@@ -252,6 +259,7 @@ export class NexusRoom {
           if(!existing||existing.reentryBlocked||room.status==='closed')
             error('La partida ya ha comenzado',409);
           existing.connected=true;existing.lastSeenAt=now;
+          delete existing.disconnectedAt;
           syncConnected(room);
           await this.ctx.storage.put('room',room);
           await this.schedule(room,now);
@@ -288,6 +296,11 @@ export class NexusRoom {
         room.status='playing';
       }else if(request.method==='POST'&&action==='play'){
         if(room.status!=='playing'||room.paused)error('La partida no está disponible',409);
+        // Una solicitud autenticada acredita presencia actual aunque el navegador
+        // tuviese el latido suspendido. No confiar en campos de jugador enviados.
+        const acting=room.players.find(p=>p.uid===uid);
+        acting.connected=true;acting.lastSeenAt=now;delete acting.disconnectedAt;
+        syncConnected(room);
         try{room.game=applyGameAction(room.game,uid,data,undefined,now);}
         catch(e){error(e.message||'La jugada es inválida',409)}
         room.status=room.game.status;
@@ -354,7 +367,7 @@ export class NexusRoom {
         }
       }else if(request.method==='POST'&&action==='leave'){
         const player=room.players.find(p=>p.uid===uid);
-        player.connected=false;player.lastSeenAt=now;
+        player.connected=false;player.lastSeenAt=now;player.disconnectedAt=now;
         if(room.status==='waiting'&&uid!==room.hostUid)
           room.players=room.players.filter(p=>p.uid!==uid);
         if(room.hostUid===uid){
@@ -366,6 +379,7 @@ export class NexusRoom {
       }else if(request.method==='POST'&&action==='heartbeat'){
         const player=room.players.find(p=>p.uid===uid);
         player.connected=true;player.lastSeenAt=now;
+        delete player.disconnectedAt;
         syncConnected(room);
       }else error('Ruta no disponible',404);
       if(room.status==='playing'&&room.game)syncConnected(room);
@@ -380,10 +394,7 @@ export class NexusRoom {
     if(!room)return;
     const now=Date.now();
     if(room.status==='closed'){
-      const limit=room.createdAt+(publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS);
-      if(now>=limit)await this.deleteExpiredRoom();
-      else await this.schedule(room,now);
-      return;
+      await this.deleteExpiredRoom();return;
     }
     if(room.status==='waiting'){
       const waitLimit=publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS;
@@ -417,12 +428,29 @@ export class NexusRoom {
     }
     if(room.status==='finished'){
       if(now>=rematchDeadline(room)){
-        room.status='closed';await this.ctx.storage.put('room',room);
-        await this.schedule(room,now);
+        await this.deleteExpiredRoom();
       }else await this.schedule(room,now);
       return;
     }
     if(room.status==='playing'){
+      if(now>=room.createdAt+ROOM_WAIT_LIMIT_MS){
+        await this.deleteExpiredRoom();return;
+      }
+      // Las pestañas que dejan de enviar latidos pierden presencia, sin perder
+      // puntos ni cartas. Reingreso autorizado recupera esas cartas.
+      for(const player of room.players){
+        if(player.connected&&Number(player.lastSeenAt)>0&&
+           now-Number(player.lastSeenAt)>=HEARTBEAT_GRACE_MS){
+          player.connected=false;
+          player.disconnectedAt=Number(player.lastSeenAt)+HEARTBEAT_GRACE_MS;
+        }
+      }
+      const host=room.players.find(p=>p.uid===room.hostUid);
+      if(host&&!host.connected){
+        const replacement=room.players.find(p=>p.connected);
+        if(replacement)room.hostUid=replacement.uid;
+      }
+      syncConnected(room);
       for(const request of Object.values(room.reentryRequests||{}))
         if(request.status==='pending'&&request.expiresAt<=now)request.status='expired';
       if(!room.paused&&room.game?.status==='playing'){
