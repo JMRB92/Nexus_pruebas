@@ -1313,21 +1313,24 @@
     }finally{busy=false;$('btn-generar-partida').disabled=false;}
   }
   async function joinRoom() {
-    if(busy)return;
+    if(busy){say('Hay otra operación en curso. Termina la acción anterior antes de entrar a una sala.');return;}
     cancelPendingReentry(true);
     ++autoResumeEpoch;
     const joinEpoch=autoResumeEpoch;
     busy=true;say('');$('btn-unirse').disabled=true;
     const code=$('codigo-partida').value.trim().toUpperCase();
+    let joinStage='comprobar el nombre y el código';
     try {
       const name=Core.safeName($('nombre-jugador').value);
       if(!/^[A-HJ-NP-Z2-9]{6}$/.test(code))throw new Error('El código debe tener 6 caracteres válidos.');
+      joinStage='autenticación de Firebase';
       await ensureUser();
+      joinStage='lectura de la sala';
       const ref=db.ref(`salas/${code}`);
       let data;
       try { data=(await ref.once('value')).val(); }
       catch(e) {
-        if(e.code!=='PERMISSION_DENIED'&&e.code!=='permission_denied')throw e;
+        if(!permissionDenied(e))throw e;
         // Para reingresar se consulta solo la ficha pública, NO las manos ni el mazo.
         const paths=['estado','creadaEn','creadorUid','maxJugadores','reingresoAbierto','jugadores'];
         const values=await Promise.all(paths.map(path=>ref.child(path).once('value').then(s=>s.val())));
@@ -1337,6 +1340,12 @@
       if(!data)throw new Error('No existe una sala con ese código.');
       if(Core.expired(data.creadaEn,serverNow())){await deleteRoomIfEligible(code,data);throw new Error('La sala ha caducado a las 48 horas.');}
       const existing=data.jugadores||{};
+      // El inicio anónimo se comparte entre pestañas del mismo perfil de navegador.
+      // No permitir que otro nombre entre con el UID de quien creó la sala:
+      // parecía una segunda incorporación, pero no agregaba ningún jugador.
+      if(existing[user.uid] && !samePlayerName(existing[user.uid].nombre,name)){
+        throw new Error(`Este navegador ya participa en la sala como "${existing[user.uid].nombre}". Para añadir otro jugador usa otro dispositivo, otro navegador o una ventana de incógnito.`);
+      }
       if(data.estado==='jugando') {
         if(data.juego?.estado==='finalizada'&&!Core.rematchOpen(data,serverNow()))throw new Error('La sala ya ha terminado.');
         const same=existing[user.uid];
@@ -1376,15 +1385,18 @@
       if(!existing[user.uid] && Object.values(existing).some(p=>samePlayerName(p.nombre,name)))
         throw new Error('Ese nombre ya está utilizado en la sala. Elige otro para evitar confusiones.');
       if(!existing[user.uid]){
+        joinStage='reserva de una plaza';
         const slot=await reserveSeat(ref,data,user.uid);
         let nameReservation=null;
         try{
+          joinStage='reserva del nombre';
           nameReservation=await reservePlayerName(ref,data,name,user.uid);
           // Revalidar contra el servidor tras reservar, por si un usuario de
           // una versión heredada entró durante la operación anterior.
           const live=(await ref.child('jugadores').once('value')).val()||{};
           if(Object.entries(live).some(([otherUid,p])=>otherUid!==user.uid && samePlayerName(p.nombre,name)))
             throw new Error('Ese nombre ya está utilizado en la sala.');
+          joinStage='registro del nuevo jugador';
           await ref.child(`jugadores/${user.uid}`).set({uid:user.uid,nombre:name,conectado:true,slot,unidoEn:firebase.database.ServerValue.TIMESTAMP});
         }catch(error){
           // Una escritura puede haberse confirmado en Firebase aunque la
@@ -1408,9 +1420,19 @@
           }
           throw error;
         }
-      }else await ref.child(`jugadores/${user.uid}/conectado`).set(true);
+      }else {
+        joinStage='reconexión de la sesión existente';
+        await ref.child(`jugadores/${user.uid}/conectado`).set(true);
+      }
       listen(code);
-    }catch(e){fail('Error al unirse a la sala',e);}
+      if(existing[user.uid])
+        say('Has recuperado tu sesión anterior. Las pestañas normales del mismo navegador no cuentan como jugadores distintos.');
+    }catch(e){
+      if(permissionDenied(e)){
+        console.error('NEXUS: permiso denegado al unirse', {paso:joinStage,codigo:code},e);
+        say(`Firebase ha denegado "${joinStage}". Las reglas de Realtime Database publicadas pueden no coincidir con las de NEXUS v1.15. Consulta firebase-rules.json y revisa sus permisos en Firebase Console.`);
+      } else fail(`Error al unirse a la sala (${joinStage})`,e);
+    }
     finally{busy=false;$('btn-unirse').disabled=false;}
   }
   async function startGame() {
