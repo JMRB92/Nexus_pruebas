@@ -44,7 +44,7 @@ test('el servidor arbitra inicio, manos privadas y rechaza cualquier puntuación
  const uid=a.data.game.turnUid;
  const bad=await ask(r,uid,'POST','play',{type:'play',expectedVersion:0,puntos:{[uid]:99},
     cardId:'41'});
- assert.equal(bad.status,500);
+ assert.equal(bad.status,409);
  const finalA=(await ask(r,'a','GET')).data;
  assert.equal(finalA.game.version,0);
  assert.ok(finalA.game.players.every(p=>p.score===0));
@@ -78,4 +78,64 @@ test('verificación criptográfica de JWT: firma, audiencia y caducidad',async()
  await assert.rejects(verifyFirebaseToken(token,'nexus-qa',fetcher,now+200000));
  const altered=token.split('.');altered[1]=b64({...payload,sub:'attacker'});
  await assert.rejects(verifyFirebaseToken(altered.join('.'),'nexus-qa',fetcher,now));
+});
+
+test('un heartbeat no puede prorrogar el cronómetro ya iniciado',async()=>{
+ const r=room();
+ assert.equal((await ask(r,'a','POST','create',{name:'Host',mode:'duelo'})).status,201);
+ assert.equal((await ask(r,'b','POST','join',{name:'Rival'})).status,200);
+ const roomState=await r.ctx.storage.get('room');
+ const deadline=roomState.game.game.turnStartedAt+roomState.turnMs;
+ const previous=await r.ctx.storage.get('alarm');
+ assert.equal(previous,deadline);
+ assert.equal((await ask(r,'a','POST','heartbeat')).status,200);
+ const after=await r.ctx.storage.get('alarm');
+ assert.equal(after,deadline);
+});
+test('la hora de inicio público se conserva aunque se reciba heartbeat',async()=>{
+ const r=room();
+ await ask(r,'a','POST','create',{name:'Host',mode:'rapida'});
+ await ask(r,'b','POST','join',{name:'Rival'});
+ const first=(await ask(r,'a','GET')).data;
+ assert.equal(first.status,'waiting');
+ assert.ok(Number(first.startAt)>0);
+ await ask(r,'b','POST','heartbeat');
+ const second=(await ask(r,'a','GET')).data;
+ assert.equal(second.startAt,first.startAt);
+ assert.equal(second.game,undefined);
+});
+test('Elowen forzosa es rechazada por la autoridad, aunque se salte la interfaz',async()=>{
+ const r=room();
+ await ask(r,'a','POST','create',{name:'Host',mode:'duelo'});
+ await ask(r,'b','POST','join',{name:'Rival'});
+ const state=await r.ctx.storage.get('room');
+ const uid=state.game.game.turnUid;
+ state.game.game.hands[uid]=['72','51'];
+ await r.ctx.storage.put('room',state);
+ const result=await ask(r,uid,'POST','play',{type:'play',expectedVersion:0,cardId:'51'});
+ assert.equal(result.status,409);
+ const next=await r.ctx.storage.get('room');
+ assert.equal(next.game.version,0);
+ assert.deepEqual(next.game.game.hands[uid],['72','51']);
+});
+test('un participante ajeno no puede leer nombres, cartas ni estado público de la sala',async()=>{
+ const r=room();
+ await ask(r,'a','POST','create',{name:'Host',mode:'duelo'});
+ await ask(r,'b','POST','join',{name:'Rival'});
+ const response=await ask(r,'outside','GET');
+ assert.equal(response.status,403);
+ assert.equal(response.data.players,undefined);
+ assert.equal(response.data.game,undefined);
+});
+test('las opciones de sala no admiten puntuaciones ni tiempos alterados',async()=>{
+ const invalid=[
+  {name:'Host',mode:'duelo',puntos:{a:99}},
+  {name:'Host',mode:'privada',turnMs:1500},
+  {name:'Host',mode:'privada',targetPoints:999}
+ ];
+ for(const opts of invalid){
+  const r=room();
+  assert.equal((await ask(r,'a','POST','create',opts)).status,400);
+  assert.equal(await r.ctx.storage.get('room'),undefined);
+ }
 });
