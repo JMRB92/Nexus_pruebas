@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {NexusRoom} from './worker.mjs';
+Object.defineProperty(globalThis,'crypto',{value:webcrypto,configurable:true});
+const CODE='ABC234';
+function fixture(){
+ const cache=new Map();
+ const storage={
+  async get(k){const item=cache.get(k);return item===undefined?undefined:structuredClone(item)},
+  async put(k,v){cache.set(k,structuredClone(v))},
+  async setAlarm(time){cache.set('alarm',time)}
+ };
+ const server=new NexusRoom({storage},{ALLOWED_ORIGIN:'https://jmrb92.github.io'});
+ const req=async(uid,action='',data,method)=>{
+  const verb=method||(data===undefined?'GET':'POST');
+  const response=await server.fetch(new Request('https://nexus-authority.test/rooms/'+CODE+(action?'/'+action:''),{
+   method:verb,headers:{'x-nexus-verified-uid':uid,'Content-Type':'application/json'},
+   body:verb==='GET'?undefined:JSON.stringify(data)
+  }));
+  return {status:response.status,body:await response.json()};
+ };
+ const create=(mode='privada',uid='host')=>req(uid,'create',{name:'Host',mode});
+ const join=(uid,name)=>req(uid,'join',{name});
+ return {storage,server,req,create,join};
+}
+test('emparejamiento: búsqueda pública sin nombres; salas privadas invisibles',async()=>{
+ const p=fixture();
+ await p.create('privada');
+ assert.deepEqual((await p.req('third','availability')).body,{available:false});
+ assert.equal((await p.req('third')).status,403);
+ const d=fixture();await d.create('duelo');
+ const available=await d.req('third','availability');
+ assert.equal(available.status,200);
+ assert.equal(available.body.available,true);
+ assert.equal(available.body.count,1);
+ assert.equal(JSON.stringify(available.body).includes('Host'),false);
+ assert.equal(JSON.stringify(available.body).includes('uid'),false);
+ assert.equal((await d.req('third')).status,403);
+ await d.join('rival','Rival');
+ assert.deepEqual((await d.req('third','availability')).body,{available:false});
+});
+test('reincorporación con UID anterior recupera mano y no cambia puntos ni turno',async()=>{
+ const s=fixture();
+ await s.create();await s.join('old','Rival');
+ assert.equal((await s.req('host','start',{})).status,200);
+ const previous=await s.storage.get('room');
+ const oldCards=previous.game.game.hands.old;
+ const oldTurn=previous.game.game.turnUid;
+ await s.req('old','leave',{});
+ assert.equal((await s.req('new','reentry-request',{name:'Rival'})).status,200);
+ assert.equal((await s.req('external','reentry-status')).status,404);
+ assert.equal((await s.req('new')).status,403);
+ assert.equal((await s.req('new','play',{type:'play'})).status,403);
+ const host=(await s.req('host')).body;
+ assert.equal(host.reentryRequests.length,1);
+ const result=await s.req('host','reentry-resolve',{requesterUid:'new',accept:true});
+ assert.equal(result.status,200);
+ assert.equal((await s.req('new','reentry-status')).body.status,'accepted');
+ assert.equal((await s.req('old')).status,403);
+ const reentered=(await s.req('new')).body;
+ assert.deepEqual(reentered.game.hand,oldCards);
+ assert.equal(reentered.game.players.find(p=>p.uid==='new').score,0);
+ assert.equal(reentered.game.turnUid,oldTurn==='old'?'new':oldTurn);
+ assert.equal(reentered.players.some(p=>p.uid==='old'),false);
+ assert.equal(reentered.players.some(p=>p.uid==='new'),true);
+});
+test('anfitrión puede bloquear y rechazar un reingreso sin revelar el mazo',async()=>{
+ const s=fixture();await s.create();await s.join('old','Rival');
+ await s.req('host','start',{});await s.req('old','leave',{});
+ assert.equal((await s.req('host','reentry-config',{open:false})).status,200);
+ assert.equal((await s.req('new','reentry-request',{name:'Rival'})).status,403);
+ await s.req('host','reentry-config',{open:true});
+ await s.req('new','reentry-request',{name:'Rival'});
+ assert.equal((await s.req('old','reentry-resolve',{requesterUid:'new',accept:true})).status,403);
+ const rejected=await s.req('host','reentry-resolve',{requesterUid:'new',accept:false});
+ assert.equal(rejected.status,200);
+ assert.equal((await s.req('new','reentry-status')).body.status,'rejected');
+ assert.equal((await s.req('new')).status,403);
+});
+test('revancha: solo anfitrión, dos solicitudes, conserva marcador y reinicia',async()=>{
+ const s=fixture();await s.create();await s.join('old','Rival');
+ await s.req('host','start',{});
+ const room=await s.storage.get('room');
+ room.status='finished';room.game.status='finished';room.game.players[0].score=5;
+ room.finishedAt=Date.now();
+ room.lastResult={number:1,finishedAt:room.finishedAt,
+  scores:room.game.players.map(p=>({uid:p.uid,name:p.name,score:p.score}))};
+ await s.storage.put('room',room);
+ assert.equal((await s.req('old','rematch-start',{})).status,403);
+ assert.equal((await s.req('host','rematch-start',{})).status,409);
+ assert.equal((await s.req('host','rematch-request',{})).status,200);
+ assert.equal((await s.req('old','rematch-request',{})).status,200);
+ assert.equal((await s.req('host','rematch-start',{})).status,200);
+ const after=(await s.req('host')).body;
+ assert.equal(after.status,'playing');
+ assert.equal(after.number,2);
+ assert.equal(after.game.round,1);
+ assert.equal(after.game.players.find(p=>p.uid==='host').score,0);
+ const stored=await s.storage.get('room');
+ assert.equal(stored.results.length,1);
+ assert.equal(stored.results[0].scores.find(p=>p.uid==='host').score,5);
+ assert.equal(stored.rematch,null);
+});
+test('revancha impide entrar a jugadores que no votaron',async()=>{
+ const s=fixture();await s.create();await s.join('old','Rival');await s.join('third','Tercero');
+ await s.req('host','start',{});
+ const room=await s.storage.get('room');
+ room.status='finished';room.game.status='finished';
+ await s.storage.put('room',room);
+ await s.req('host','rematch-request',{});
+ await s.req('old','rematch-request',{});
+ await s.req('host','rematch-start',{});
+ const state=await s.storage.get('room');
+ assert.equal(state.players.length,2);
+ assert.equal((await s.req('third')).status,403);
+ assert.equal((await s.req('third','play',{type:'play'})).status,403);
+});
+test('partida rápida: 60 s de inicio inmutables aunque entren más jugadores',async()=>{
+ const s=fixture();await s.create('rapida');await s.join('b','Rival');
+ const initial=(await s.storage.get('room')).startAt;
+ await s.join('c','Tercero');
+ const late=(await s.storage.get('room')).startAt;
+ assert.equal(initial,late);
+ assert.equal((await s.req('b','start',{})).status,403);
+ const room=await s.storage.get('room');
+ room.startAt=Date.now()-61000;
+ await s.storage.put('room',room);
+ await s.server.alarm();
+ assert.equal((await s.storage.get('room')).status,'playing');
+ assert.equal((await s.req('host')).body.game.players.length,3);
+});
+test('pausa: anfitrión privado detiene cronómetro, invitados no pueden',async()=>{
+ const s=fixture();await s.create();await s.join('b','Rival');
+ await s.req('host','start',{});
+ assert.equal((await s.req('b','pause',{paused:true})).status,403);
+ const original=await s.storage.get('room');
+ assert.equal((await s.req('host','pause',{paused:true})).status,200);
+ assert.equal((await s.req('host','pause',{paused:false})).status,200);
+ const resumed=await s.storage.get('room');
+ assert.ok(resumed.game.game.turnStartedAt>=original.game.game.turnStartedAt);
+ assert.equal(resumed.paused,false);
+});
+test('estado privado: los resultados de Curioso no se divulgan por errores de rechazo',async()=>{
+ const s=fixture();await s.create();await s.join('b','Rival');await s.req('host','start',{});
+ const current=(await s.storage.get('room')).game;
+ assert.equal(current.players.length,2);
+ const outsider=await s.req('outsider','play',{type:'play',expectedVersion:0,cardId:'41'});
+ assert.equal(outsider.status,403);
+ assert.equal(JSON.stringify(outsider.body).includes('hands'),false);
+ const host=(await s.req('host')).body,guest=(await s.req('b')).body;
+ assert.equal(host.game.hand.length+guest.game.hand.length,3);
+ assert.equal(host.game.hands,undefined);
+ assert.equal(guest.game.hands,undefined);
+});
