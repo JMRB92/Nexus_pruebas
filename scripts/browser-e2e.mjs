@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 const base='https://jmrb92.github.io/Nexus_pruebas/';
 const cfg=readFileSync('firebase-config.js','utf8');
 const databaseURL=cfg.match(/databaseURL\s*:\s*"([^"]+)"/)?.[1];
+const apiKey=cfg.match(/apiKey\s*:\s*"([^"]+)"/)?.[1];
 if(!databaseURL)throw Error('Falta databaseURL');
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
-let hostContext=null,guestContext=null,host=null,guest=null,roomCode=null,token=null,uid=null;
+let hostContext=null,guestContext=null,host=null,guest=null,roomCode=null,token=null,guestToken=null,uid=null;
 const issues=[];
 const wait=async(page,selector)=>page.locator(selector).waitFor({state:'visible',timeout:30000});
 const authReady=async page=>page.waitForFunction(()=>window.firebase?.auth()?.currentUser?.uid,{},{timeout:30000});
@@ -47,6 +48,7 @@ try{
  console.log('3/8 Enlace copiado y código incluido automáticamente');
  await guest.goto(invitation,{waitUntil:'domcontentloaded',timeout:30000});
  await authReady(guest);
+ guestToken=await guest.evaluate(()=>firebase.auth().currentUser.getIdToken());
  await wait(guest,'#pantalla-unirse:not(.hidden)');
  assert.equal((await guest.locator('#codigo-partida').inputValue()),roomCode);
  await guest.fill('#nombre-jugador','QA I '+suffix);
@@ -110,11 +112,14 @@ try{
    console.log('Limpieza: sala temporal eliminada de Firebase');
   }catch(error){console.error('FALLO LIMPIEZA E2E:',error.message);process.exitCode=1}
  }
- for(const page of [guest,host]){
+ for(const idToken of [guestToken,token]){
+  if(!idToken||!apiKey)continue;
   try{
-   if(page?.url().startsWith('http')){
-     await page.evaluate(async()=>{if(firebase.auth().currentUser)await firebase.auth().currentUser.delete();});
-   }
+   const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:delete?key='+encodeURIComponent(apiKey),{
+     method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({idToken}),signal:AbortSignal.timeout(15000)
+   });
+   if(!response.ok)throw Error('HTTP '+response.status);
   }catch(e){console.warn('Cuenta anónima temporal pendiente:',e.message)}
  }
  await browser.close();
