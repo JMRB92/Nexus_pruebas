@@ -19,6 +19,15 @@ jobs:
     steps:
       - name: Obtener contenido
         uses: actions/checkout@v4
+      - name: Verificar JavaScript y recursos
+        run: |
+          node --check app.js
+          node --check nexus-core.js
+          node --check service-worker.js
+          node --check firebase-config.js
+          python3 -m json.tool firebase-rules.json >/dev/null
+          python3 -m json.tool manifest.webmanifest >/dev/null
+          test "$(find assets/cartas -maxdepth 1 -type f -name '*.jpg' | wc -l)" -eq 27
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
         with:
