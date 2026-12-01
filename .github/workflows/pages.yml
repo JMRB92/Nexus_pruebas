@@ -22,7 +22,12 @@ jobs:
       - name: Verificar JavaScript y recursos
         run: |
           node --check app.js
+          node --check authority-ui.mjs
+          node --check authority/client.mjs
+          node --check authority/catalog.mjs
           node --check nexus-core.js
+          node --check authority-config.js
+          node --test authority/*.test.mjs
           node --test tests/*.test.mjs
           node --check service-worker.js
           node --check firebase-config.js

@@ -2,7 +2,25 @@
    Firebase Spark + GitHub Pages. La lógica del navegador NO es antifraude total. */
 (() => {
   "use strict";
-
+  // Activar el modo seguro únicamente cuando hay un endpoint explícito.
+  // Nunca se vuelve al motor legado ante errores de red o autenticación.
+  if(typeof window.NEXUS_AUTHORITY_ENDPOINT==='string'&&
+     window.NEXUS_AUTHORITY_ENDPOINT.trim()){
+    import('./authority-ui.mjs')
+      .then(module=>module.bootAuthorityUI())
+      .catch(error=>{
+        console.error('NEXUS: servidor autoritativo no disponible',error);
+        const status=document.getElementById('estado-conexion');
+        if(status)status.textContent='No se ha podido conectar con la partida segura';
+        const notice=document.getElementById('mensaje-global');
+        if(notice)notice.textContent='El juego seguro no está disponible en este momento. Inténtalo más tarde.';
+        for(const id of ['btn-partida-rapida','btn-duelo-aleatorio','btn-crear-partida','btn-unirse-partida']){
+          const control=document.getElementById(id);
+          if(control)control.disabled=true;
+        }
+      });
+    return;
+  }
   const $ = id => document.getElementById(id);
   const config = window.FIREBASE_CONFIG;
   const screens = ["pantalla-inicio","pantalla-emparejamiento","pantalla-crear","pantalla-unirse","pantalla-lobby","pantalla-juego"];

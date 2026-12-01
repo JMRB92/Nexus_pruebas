@@ -275,3 +275,19 @@ test('normalización de nombres y límite de caracteres',()=>{
  assert.throws(()=>Core.safeName(''));
  assert.equal(Core.safeName('Jugador 2'),'Jugador 2');
 });
+
+test('modo seguro: se activa con endpoint y jamás vuelve al motor legado',()=>{
+  const html=readFileSync('index.html','utf8');
+  const app=readFileSync('app.js','utf8');
+  const bridge=readFileSync('authority-ui.mjs','utf8');
+  const client=readFileSync('authority/client.mjs','utf8');
+  assert.ok(html.includes('authority-config.js?v=122'));
+  assert.ok(app.includes("import('./authority-ui.mjs')"));
+  assert.ok(app.includes('window.NEXUS_AUTHORITY_ENDPOINT.trim()'));
+  assert.ok(app.includes("return;\n  }\n  const $ = id"));
+  assert.ok(bridge.includes('NexusAuthorityClient'));
+  assert.ok(bridge.includes("setInterval(()=>{refresh()"));
+  assert.ok(client.includes("authorization")||client.includes('Authorization'));
+  assert.equal(bridge.includes("firebase.database().ref('salas"),false);
+  assert.equal(bridge.includes('window.FIREBASE_CONFIG.databaseURL'),false);
+});
