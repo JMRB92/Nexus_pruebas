@@ -1,0 +1,19 @@
+name: Auditoría de 8 jugadores simultáneos — NEXUS pruebas
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/eight-player-audit.mjs
+      - .github/workflows/eight-player-audit.yml
+permissions:
+  contents: read
+jobs:
+  audit-eight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar script
+        run: node --check scripts/eight-player-audit.mjs
+      - name: Probar entrada concurrente de ocho jugadores y bloqueo del noveno
+        run: node scripts/eight-player-audit.mjs
