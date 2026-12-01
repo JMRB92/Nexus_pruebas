@@ -38,7 +38,24 @@ async function setup(){
  pages.push(page);
  return page;
 }
-const isScreen=(page,name)=>page.locator('#pantalla-'+name+':not(.hidden)').waitFor({state:'visible',timeout:30000});
+const isScreen=async(page,name)=>{
+ try{
+  await page.locator('#pantalla-'+name+':not(.hidden)').waitFor({state:'visible',timeout:22000});
+ }catch(error){
+  const diagnostics=await page.evaluate(()=>({
+   screens:[...document.querySelectorAll('section.screen:not(.hidden)')].map(e=>e.id),
+   connection:document.querySelector('#estado-conexion')?.textContent,
+   message:document.querySelector('#mensaje-global')?.textContent,
+   createError:document.querySelector('#crear-error')?.textContent,
+   matchStatus:document.querySelector('#estado-emparejamiento')?.textContent,
+   auth:!!firebase.auth().currentUser,
+   crypto:!!crypto?.getRandomValues,
+   coreCode:typeof window.NexusCore?.code
+  })).catch(e=>({readError:e.message}));
+  throw new Error('Pantalla '+name+' no visible: '+JSON.stringify(diagnostics)+
+    ' / navegador '+JSON.stringify(errors.slice(-8)));
+ }
+};
 const ready=async page=>{
  try{
   await page.waitForFunction(()=>document.getElementById('estado-conexion')?.textContent==='Servidor seguro configurado',null,{timeout:35000});
