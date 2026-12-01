@@ -1,8 +1,18 @@
-/* NEXUS v1.20 — emparejamiento determinista sin índices adicionales. Sin Firebase ni efectos secundarios. */
+/* NEXUS v1.21 — cartas obligatorias y sala pública robusta. Sin Firebase ni efectos secundarios. */
 (function (root) {
   'use strict';
   const ROOM_TTL_MS = 48 * 60 * 60 * 1000;
   const MAX_PLAYERS = 8;
+  function mandatoryDiscardId(hand){
+    if(!Array.isArray(hand)||hand.length!==2)return null;
+    return hand.some(c=>String(c?.id)==='72') &&
+      hand.some(c=>['5','6'].includes(String(c?.id||'')[0]))?'72':null;
+  }
+  function canPlayCard(hand,index){
+    if(!Array.isArray(hand)||!Number.isInteger(index)||index<0||index>=hand.length)return false;
+    const forced=mandatoryDiscardId(hand);
+    return !forced||String(hand[index]?.id)===forced;
+  }
   function canStartWithPlayers(players) {
     const participants = Object.values(players || {});
     return participants.length >= 2 && participants.length <= MAX_PLAYERS &&
@@ -69,6 +79,12 @@
   }
   const PUBLIC_MODES=Object.freeze(['rapida','duelo']);
   const QUICK_COUNTDOWN_MS=60000;
+  const PUBLIC_WAIT_LIMIT_MS=15*60*1000;
+  const PUBLIC_DISCONNECT_GRACE_MS=20000;
+  function publicLobbyStale(room,now=Date.now()){
+    return !!room&&PUBLIC_MODES.includes(room.tipoSala)&&room.estado==='esperando'&&
+      Number(room.creadaEn)>0&&now-Number(room.creadaEn)>=PUBLIC_WAIT_LIMIT_MS;
+  }
   const PUBLIC_BUCKET_MS=5*60*1000;
   const PUBLIC_LOOKBACK_BUCKETS=3;
   const PUBLIC_LANES=8;
@@ -106,6 +122,9 @@
   }
   function publicMatchDeadline(room) {
     if(room?.tipoSala!=='rapida')return null;
+    const fixed=Number(room.inicioRapidaEn||0);
+    if(fixed>0)return fixed+QUICK_COUNTDOWN_MS;
+    // Compatibilidad con salas anteriores a v1.21.
     const online=Object.values(room.jugadores||{})
       .filter(p=>p?.conectado===true && Number(p.unidoEn)>0)
       .sort((a,b)=>Number(a.unidoEn)-Number(b.unidoEn));
@@ -113,7 +132,9 @@
   }
   function publicShouldStart(room,now=Date.now()){
     if(!room||room.estado!=='esperando'||!PUBLIC_MODES.includes(room.tipoSala)||
-      !canStartWithPlayers(room.jugadores))return false;
+      !canStartWithPlayers(room.jugadores)||publicLobbyStale(room,now))return false;
+    if(room.tipoSala==='rapida'&&room.versionCreacion==='1.21'&&
+       !(Number(room.inicioRapidaEn)>0))return false;
     if(room.tipoSala==='duelo')return Object.keys(room.jugadores||{}).length===2;
     const deadline=publicMatchDeadline(room);
     return deadline!==null&&now>=deadline;
@@ -122,7 +143,7 @@
     if(!PUBLIC_MODES.includes(mode)||!room||room.tipoSala!==mode||
        room.estado!=='esperando'||expired(room.creadaEn,now)||
        !Number(room.creadaEn)||Number(room.creadaEn)>now+15000||
-       now-Number(room.creadaEn)>900000)return false;
+       now-Number(room.creadaEn)>PUBLIC_WAIT_LIMIT_MS)return false;
     const players=Object.values(room.jugadores||{});
     const cap=mode==='duelo'?2:MAX_PLAYERS;
     if(players.length>=cap||room.maxJugadores!==cap||
@@ -157,5 +178,5 @@
     const normalized=safeName(value).normalize('NFKC').toLocaleLowerCase('es').replace(/\s+/g,' ');
     return Array.from(new TextEncoder().encode(normalized),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
-  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,PUBLIC_MODES,QUICK_COUNTDOWN_MS,PUBLIC_LANES,PUBLIC_BUCKET_MS,publicRoomCode,publicRoomCandidates,publicMatchDeadline,publicShouldStart,publicCanJoin,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
+  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,mandatoryDiscardId,canPlayCard,PUBLIC_MODES,PUBLIC_WAIT_LIMIT_MS,PUBLIC_DISCONNECT_GRACE_MS,publicLobbyStale,QUICK_COUNTDOWN_MS,PUBLIC_LANES,PUBLIC_BUCKET_MS,publicRoomCode,publicRoomCandidates,publicMatchDeadline,publicShouldStart,publicCanJoin,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
 })(typeof window !== 'undefined' ? window : globalThis);

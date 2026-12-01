@@ -191,5 +191,48 @@ test('búsqueda sin permisos adicionales y sin mensajes técnicos en la interfaz
  assert.equal(app.includes('El índice de partidas públicas'),false);
  assert.equal(app.includes('Publica el apartado'),false);
  assert.ok(app.includes('No hemos podido conectar con otros jugadores.'));
- assert.ok(html.includes('NEXUS · v1.20'));
+ assert.ok(html.includes('NEXUS · v1.21'));
+});
+
+test('Elowen debe descartarse obligatoriamente cuando hay 5 o 6',()=>{
+ const cards=(...ids)=>ids.map(id=>({id,value:Number(id[0])}));
+ for(const other of ['51','52','61','62']){
+   const hand=cards('72',other);
+   assert.equal(Core.mandatoryDiscardId(hand),'72');
+   assert.equal(Core.canPlayCard(hand,0),true);
+   assert.equal(Core.canPlayCard(hand,1),false);
+ }
+ assert.equal(Core.mandatoryDiscardId(cards('72','14')),null);
+ assert.equal(Core.canPlayCard(cards('72','14'),1),true);
+ assert.equal(Core.canPlayCard(cards('72'),5),false);
+ const app=readFileSync('app.js','utf8');
+ assert.ok(app.includes('if(!Core.canPlayCard(hand,index))'));
+});
+test('la hora de inicio rápido es fija incluso tras desconexiones',()=>{
+ const room={tipoSala:'rapida',versionCreacion:'1.21',estado:'esperando',
+   creadaEn:50000,inicioRapidaEn:100000,
+   jugadores:{a:{conectado:true,unidoEn:90000},b:{conectado:true,unidoEn:95000}}};
+ assert.equal(Core.publicMatchDeadline(room),160000);
+ assert.equal(Core.publicShouldStart(room,159999),false);
+ assert.equal(Core.publicShouldStart(room,160000),true);
+ room.jugadores.b.conectado=false;
+ assert.equal(Core.publicMatchDeadline(room),160000);
+ assert.equal(Core.publicShouldStart(room,160000),false);
+ room.jugadores.b.conectado=true;
+ delete room.inicioRapidaEn;
+ assert.equal(Core.publicShouldStart(room,160000),false);
+});
+test('búsqueda pública caduca y se da margen a desconexiones',()=>{
+ const now=1000000,room={tipoSala:'rapida',estado:'esperando',creadaEn:now-10000};
+ assert.equal(Core.publicLobbyStale(room,now),false);
+ room.creadaEn=now-Core.PUBLIC_WAIT_LIMIT_MS;
+ assert.equal(Core.publicLobbyStale(room,now),true);
+ room.estado='jugando';
+ assert.equal(Core.publicLobbyStale(room,now),false);
+ assert.equal(Core.PUBLIC_DISCONNECT_GRACE_MS,20000);
+ const app=readFileSync('app.js','utf8');
+ assert.ok(app.includes('removeDisconnectedPublicPlayers'));
+ assert.ok(app.includes('ensureQuickCountdown'));
+ assert.ok(app.includes('closeExpiredPublicLobby'));
+ assert.ok(app.includes("const timerOption=publicMode?'60'"));
 });
