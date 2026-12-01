@@ -1899,7 +1899,12 @@
       if(target){g.apuestasTheon=g.apuestasTheon||{};g.apuestasTheon[target.uid]=actorUid;entry.objetivoUid=target.uid;entry.objetivoNombre=target.nombre;entry.resultado=`${actorName} llora por ${target.nombre}. Si gana la ronda, ${actorName} obtiene un punto adicional.`;announce(g,'carta',entry.resultado,{carta:card});}else{entry.cancelled=true;entry.resultado='No se eligió un jugador. La carta no se ha jugado.';}
       return;
     }
-    if(id==='02'){entry.resultado='La Sombra Errante queda descartada. Su habilidad defensiva se aplica si un efecto intenta eliminar a quien la conserva.';return;}
+    if(id==='02'||id==='18'){
+      entry.resultado=id==='02'
+        ?'La Sombra Errante queda descartada. Su habilidad defensiva se aplica solo al conservarla.'
+        :'Kaelen queda descartado. Su habilidad defensiva se aplica solo mientras lo conservas.';
+      return;
+    }
     if(value===1){
       const target=await chooseTarget(g,data,actorUid,'Guerrero: elige un jugador para adivinar su carta.',false,entry);if(!target){entry.cancelled=true;entry.resultado='No se eligió objetivo. La carta no se ha jugado.';return;}
       const raw=await chooseFromDropdown('Adivina el valor de la carta de '+(target.nombre||'tu objetivo'),[0,2,3,4,5,6,7,8,9].filter(n=>id!=='13'||n!==8).map(n=>({value:n,label:String(n)})),'Elige un valor (no se puede elegir 1)');if(raw===null){entry.cancelled=true;entry.resultado='Adivinación cancelada. La carta no se ha jugado.';return;}

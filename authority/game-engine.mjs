@@ -206,6 +206,8 @@ export function applyGameAction(state,actorUid,command,random=secureIndex,now=Da
   if(id==='01'){
     const selected=targetFor(s,actorUid,command.targetUid,true);
     if(selected)g.bets[selected]=actorUid;
+  }else if(id==='18'){
+    addEvent(s,'Kaelen se ha descartado sin usar ninguna habilidad activa.',id,actorUid);
   }else if(v===1){
     const selected=target();
     if(selected){
