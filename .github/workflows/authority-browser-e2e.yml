@@ -1,0 +1,47 @@
+name: E2E autoridad local con dos navegadores — NEXUS pruebas
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/authority-browser-e2e.mjs
+      - .github/workflows/authority-browser-e2e.yml
+      - authority-ui.mjs
+      - authority-config.js
+permissions:
+  contents: read
+jobs:
+  verify-secure-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar Chromium y Cloudflare Worker local
+        run: |
+          npm install --no-save playwright wrangler@4
+          npx playwright install --with-deps chromium
+      - name: Validar módulos
+        run: |
+          node --check scripts/authority-browser-e2e.mjs
+          node --check authority-ui.mjs
+          node --test authority/*.test.mjs
+      - name: Iniciar Durable Object LOCAL (sin Cloudflare ni producción)
+        run: |
+          npx wrangler dev --local --ip 127.0.0.1 --port 8787 > /tmp/nexus-worker-local.log 2>&1 &
+          echo $! > /tmp/nexus-worker-local.pid
+          for i in $(seq 1 35); do
+            if curl -s --max-time 2 http://127.0.0.1:8787/rooms/ABC234 > /dev/null; then
+              echo "Worker local disponible"; exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/nexus-worker-local.log
+          exit 1
+      - name: Probar navegador y falsificaciones con Firebase real y juego local
+        run: node scripts/authority-browser-e2e.mjs
+      - name: Diagnóstico si falla
+        if: failure()
+        run: cat /tmp/nexus-worker-local.log || true
+      - name: Detener el Worker local
+        if: always()
+        run: |
+          if [ -f /tmp/nexus-worker-local.pid ]; then kill $(cat /tmp/nexus-worker-local.pid) || true; fi

@@ -1,0 +1,148 @@
+/* E2E NEXUS seguro: dos Chromium + Worker real local + Firebase ID tokens reales.
+ * El estado de juego SOLO se escribe en un Durable Object local aislado.
+ * No modifica Realtime Database ni requiere Cloudflare API Token. */
+import {chromium} from 'playwright';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const website='https://jmrb92.github.io/Nexus_pruebas/';
+const authority='https://nexus-authority.test';
+const cfg=readFileSync('firebase-config.js','utf8');
+const apiKey=cfg.match(/apiKey\s*:\s*"([^"]+)"/)?.[1];
+if(!apiKey)throw Error('No existe una API key pública Firebase para pruebas');
+const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+const pages=[],tokens=[],errors=[];
+let code=null;
+async function setup(){
+ const context=await browser.newContext();
+ await context.addInitScript({content:"window.NEXUS_AUTHORITY_ENDPOINT='https://nexus-authority.test';"});
+ await context.route(/^https:\/\/nexus-authority\.test\/.*/,async route=>{
+  try{
+   const request=route.request(),url=new URL(request.url());
+   const headers=new Headers(request.headers());
+   headers.delete('host');headers.delete('content-length');
+   const resp=await fetch('http://127.0.0.1:8787'+url.pathname+url.search,{
+    method:request.method(),headers,
+    body:request.method()==='GET'||request.method()==='OPTIONS'?undefined:request.postData()||undefined,
+    signal:AbortSignal.timeout(20000)
+   });
+   await route.fulfill({status:resp.status,
+    headers:Object.fromEntries(resp.headers.entries()),
+    body:Buffer.from(await resp.arrayBuffer())});
+  }catch(e){console.error('Proxy Worker local:',e.message);await route.fulfill({status:502,body:'Servidor local no disponible'})}
+ });
+ const page=await context.newPage();
+ page.on('pageerror',error=>errors.push(error.message));
+ pages.push(page);
+ return page;
+}
+const isScreen=(page,name)=>page.locator('#pantalla-'+name+':not(.hidden)').waitFor({state:'visible',timeout:30000});
+const ready=page=>page.waitForFunction(()=>document.getElementById('estado-conexion')?.textContent==='Servidor seguro configurado',null,{timeout:35000});
+async function auth(page){
+ const details=await page.evaluate(async()=>{
+  const current=firebase.auth().currentUser;
+  if(!current)throw Error('Firebase Auth no se ha iniciado');
+  return {uid:current.uid,token:await current.getIdToken()}
+ });
+ tokens.push(details.token);return details;
+}
+async function call(page,code,method,action='',body){
+ return page.evaluate(async input=>{
+  const jwt=await firebase.auth().currentUser.getIdToken();
+  const response=await fetch('https://nexus-authority.test/rooms/'+input.code+(input.action?'/'+input.action:''),{
+   method:input.method,headers:{Authorization:'Bearer '+jwt,'Content-Type':'application/json'},
+   body:input.body===undefined?undefined:JSON.stringify(input.body)
+  });
+  return {status:response.status,body:await response.json()};
+ },{code,method,action,body});
+}
+try{
+ console.log('1/9 Iniciando interfaz segura en dos contextos Chromium independientes');
+ const host=await setup(),guest=await setup(),stranger=await setup();
+ await host.goto(website,{waitUntil:'domcontentloaded',timeout:35000});await ready(host);
+ const hostAuth=await auth(host);
+ assert.ok(hostAuth.uid);
+ await host.click('#btn-crear-partida');await isScreen(host,'crear');
+ await host.fill('#nombre-creador','Nexus QA Host');
+ await host.selectOption('#temporizador-activo','60');
+ await host.click('#btn-generar-partida');
+ await isScreen(host,'lobby');
+ code=(await host.locator('#codigo-sala').textContent()).trim();
+ assert.match(code,/^[A-HJ-NP-Z2-9]{6}$/);
+ console.log('2/9 Sala segura local creada '+code);
+ await host.click('#btn-invitar-jugadores');
+ // Leer la URL desde la función de la página porque el portapapeles en CI puede
+ // no ofrecer permiso. La invitación debe conservar el parámetro sala.
+ const link=new URL(website);link.searchParams.set('sala',code);
+ await guest.goto(link.href,{waitUntil:'domcontentloaded',timeout:35000});await ready(guest);
+ await auth(guest);
+ await isScreen(guest,'unirse');
+ assert.equal(await guest.locator('#codigo-partida').inputValue(),code);
+ await guest.fill('#nombre-jugador','Nexus QA Rival');
+ await guest.click('#btn-unirse');
+ await isScreen(guest,'lobby');
+ await host.waitForFunction(()=>document.querySelectorAll('#lista-jugadores li').length===2,null,{timeout:30000});
+ console.log('3/9 Ambos usuarios se encuentran por el enlace y ven la sala');
+ await host.click('#btn-iniciar-partida');await isScreen(host,'juego');
+ await isScreen(guest,'juego');
+ await host.waitForFunction(()=>document.querySelectorAll('#mi-mano .playing-card').length>=1,null,{timeout:30000});
+ await guest.waitForFunction(()=>document.querySelectorAll('#mi-mano .playing-card').length>=1,null,{timeout:30000});
+ const left=(await call(host,code,'GET')).body,right=(await call(guest,code,'GET')).body;
+ assert.deepEqual([left.game.hand.length,right.game.hand.length].sort(),[1,2]);
+ assert.equal(left.game.hands,undefined);assert.equal(right.game.hands,undefined);
+ assert.equal(left.game.deck,undefined);assert.equal(right.game.deck,undefined);
+ assert.equal(left.game.deckCount,right.game.deckCount);
+ console.log('4/9 Manos privadas diferentes y robo inicial correcto');
+ await stranger.goto(website,{waitUntil:'domcontentloaded',timeout:35000});await ready(stranger);
+ await auth(stranger);
+ const untrusted=await call(stranger,code,'GET');
+ assert.equal(untrusted.status,403);
+ assert.equal(JSON.stringify(untrusted.body).includes('Nexus QA Host'),false);
+ const privateDiscovery=await call(stranger,code,'GET','availability');
+ assert.equal(privateDiscovery.body.available,false);
+ console.log('5/9 Extraño no obtiene nombres, cartas, puntuación ni detalles privados');
+ const attempt=await call(guest,code,'POST','play',{
+  type:'play',expectedVersion:0,cardId:'41',puntos:{[right.game.players[0].uid]:99}
+ });
+ assert.equal(attempt.status,409);
+ assert.equal((await call(host,code,'GET')).body.game.version,0);
+ console.log('6/9 Se rechaza la manipulación de puntos desde cliente autenticado');
+ const actor=left.game.turnUid;
+ const actingPage=actor===hostAuth.uid?host:guest;
+ const activeView=actor===hostAuth.uid?left:right;
+ const held=activeView.game.hand;
+ const card=held.find(id=>['02','41','42','43','62','72','81'].includes(id))||held[0];
+ const other=activeView.game.players.find(p=>p.uid!==actor&&p.cardsCount>0);
+ const action={type:'play',expectedVersion:0,cardId:card};
+ if(['01','11','12','13','14','15','16','17','21','22','23','31','32','33','51','52','61','71','91'].includes(card)&&other){
+  action.targetUid=other.uid;
+  if(card[0]==='1')action.guess=0;
+  if(card==='33')action.rule='lower';
+ }
+ const played=await call(actingPage,code,'POST','play',action);
+ assert.equal(played.status,200,'La primera jugada legítima debe aceptarse: '+JSON.stringify(played.body).slice(0,250));
+ assert.equal(played.body.game.version,1);
+ const replay=await call(actingPage,code,'POST','play',action);
+ assert.equal(replay.status,409);
+ console.log('7/9 Jugada legítima ejecutada y repetición rechazada por versión');
+ await host.waitForFunction(()=>document.querySelector('#numero-ronda')?.textContent!=='',null,{timeout:20000});
+ assert.ok((await host.locator('#zona-jugadores').textContent()).includes('Nexus QA Rival'));
+ assert.ok((await guest.locator('#zona-jugadores').textContent()).includes('Nexus QA Host'));
+ assert.equal(await host.locator('#btn-robar').count(),0);
+ assert.equal(await guest.locator('#btn-pasar').count(),0);
+ console.log('8/9 Interfaz representa marcador, mano y turno sin botones redundantes');
+ if(errors.length)throw Error('Errores de navegador: '+errors.join('; ').slice(0,400));
+ console.log('9/9 ÉXITO: autoridad local, Firebase Auth real, dos navegadores y antifraude básico');
+}catch(error){console.error('FALLO E2E SEGURO:',error.stack||error.message);process.exitCode=1}
+finally{
+ for(const page of pages)try{await page.goto('about:blank')}catch{}
+ for(const idToken of tokens){
+  try{
+   const resp=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:delete?key='+encodeURIComponent(apiKey),{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({idToken}),signal:AbortSignal.timeout(15000)
+   });
+   if(!resp.ok)throw Error('HTTP '+resp.status);
+  }catch(error){console.warn('Identidad QA pendiente de borrado:',error.message)}
+ }
+ await browser.close();
+}
