@@ -150,3 +150,21 @@ test('la interfaz pública mantiene las salas privadas y el índice no expone la
  assert.ok(!JSON.stringify(rules.emparejamientos).includes('manos'));
  assert.ok(!JSON.stringify(rules.emparejamientos).includes('mazo'));
 });
+
+test('inicio público automático solo cuando toca: duelo inmediato y rápida después de 60 s',()=>{
+  const roster={
+    a:{conectado:true,unidoEn:100000},
+    b:{conectado:true,unidoEn:110000}
+  };
+  const room={estado:'esperando',tipoSala:'rapida',jugadores:roster};
+  assert.equal(Core.publicShouldStart(room,110000),false);
+  assert.equal(Core.publicShouldStart(room,169999),false);
+  assert.equal(Core.publicShouldStart(room,170000),true);
+  room.tipoSala='duelo';
+  assert.equal(Core.publicShouldStart(room,110000),true);
+  room.jugadores.b.conectado=false;
+  assert.equal(Core.publicShouldStart(room,170000),false);
+  room.jugadores.b.conectado=true;
+  room.estado='jugando';
+  assert.equal(Core.publicShouldStart(room,180000),false);
+});

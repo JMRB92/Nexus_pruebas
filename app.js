@@ -660,8 +660,7 @@
       }
       return;
     }
-    if(!ready||temporarilyOffline())return;
-    if(mode==='rapida'&&(deadline===null||now<deadline))return;
+    if(temporarilyOffline()||!Core.publicShouldStart(room,now))return;
     if(publicStartInFlight||now-Number(publicStartAttempts.get(currentCode)||0)<6000)return;
     publicStartAttempts.set(currentCode,now);
     publicStartInFlight=true;

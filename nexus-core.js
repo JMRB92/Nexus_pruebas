@@ -76,6 +76,13 @@
       .sort((a,b)=>Number(a.unidoEn)-Number(b.unidoEn));
     return online.length>=2?Number(online[1].unidoEn)+QUICK_COUNTDOWN_MS:null;
   }
+  function publicShouldStart(room,now=Date.now()){
+    if(!room||room.estado!=='esperando'||!PUBLIC_MODES.includes(room.tipoSala)||
+      !canStartWithPlayers(room.jugadores))return false;
+    if(room.tipoSala==='duelo')return Object.keys(room.jugadores||{}).length===2;
+    const deadline=publicMatchDeadline(room);
+    return deadline!==null&&now>=deadline;
+  }
   function publicCanJoin(room,mode,now=Date.now()) {
     if(!PUBLIC_MODES.includes(mode)||!room||room.tipoSala!==mode||
        room.estado!=='esperando'||expired(room.creadaEn,now)||
@@ -115,5 +122,5 @@
     const normalized=safeName(value).normalize('NFKC').toLocaleLowerCase('es').replace(/\s+/g,' ');
     return Array.from(new TextEncoder().encode(normalized),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
-  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,PUBLIC_MODES,QUICK_COUNTDOWN_MS,publicMatchDeadline,publicCanJoin,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
+  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,PUBLIC_MODES,QUICK_COUNTDOWN_MS,publicMatchDeadline,publicShouldStart,publicCanJoin,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
 })(typeof window !== 'undefined' ? window : globalThis);
