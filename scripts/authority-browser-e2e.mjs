@@ -10,7 +10,7 @@ const cfg=readFileSync('firebase-config.js','utf8');
 const apiKey=cfg.match(/apiKey\s*:\s*"([^"]+)"/)?.[1];
 if(!apiKey)throw Error('No existe una API key pública Firebase para pruebas');
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
-const pages=[],tokens=[],errors=[];
+const pages=[],tokens=[],errors=[],legacyDatabaseRequests=[];
 let code=null;
 async function setup(){
  const context=await browser.newContext();
@@ -32,6 +32,10 @@ async function setup(){
  });
  const page=await context.newPage();
  page.on('pageerror',error=>errors.push(error.message));
+ page.on('request',request=>{
+  if(/nexus-7a23a-default-rtdb|\.firebaseio\.com/i.test(request.url()))
+    legacyDatabaseRequests.push(request.url());
+ });
  page.on('console',message=>{
   if(message.type()!=='error')return;
   const text=message.text();
@@ -177,9 +181,28 @@ try{
  assert.ok((await guest.locator('#zona-jugadores').textContent()).includes('Nexus QA Host'));
  assert.equal(await host.locator('#btn-robar').count(),0);
  assert.equal(await guest.locator('#btn-pasar').count(),0);
- console.log('8/9 Interfaz representa marcador, mano y turno sin botones redundantes');
+ console.log('8/11 Interfaz representa marcador, mano y turno sin botones redundantes');
+ const handBefore=(await call(guest,code,'GET')).body.game.hand;
+ const leftGuest=await call(guest,code,'POST','leave',{});
+ assert.equal(leftGuest.status,200);
+ const requestReentry=await call(stranger,code,'POST','reentry-request',{name:'Nexus QA Rival'});
+ assert.equal(requestReentry.status,200);
+ assert.equal(requestReentry.body.status,'pending');
+ const pending=(await call(host,code,'GET')).body.reentryRequests;
+ assert.equal(pending.length,1);
+ const approval=await call(host,code,'POST','reentry-resolve',{
+  requesterUid:(await stranger.evaluate(()=>firebase.auth().currentUser.uid)),accept:true
+ });
+ assert.equal(approval.status,200);
+ const returned=(await call(stranger,code,'GET')).body;
+ assert.deepEqual(returned.game.hand,handBefore);
+ assert.equal((await call(guest,code,'GET')).status,403);
+ console.log('9/11 Reingreso autorizado recupera mano y revoca el UID anterior');
+ assert.deepEqual(legacyDatabaseRequests,[],
+  'El modo seguro no puede consultar el Realtime Database heredado');
+ console.log('10/11 Sin conexiones a las salas inseguras de Firebase RTDB');
  if(errors.length)throw Error('Errores de navegador: '+errors.join('; ').slice(0,400));
- console.log('9/9 ÉXITO: autoridad local, Firebase Auth real, dos navegadores y antifraude básico');
+ console.log('11/11 ÉXITO: autoridad local, autenticación real, reingreso, privacidad y antifraude');
 }catch(error){console.error('FALLO E2E SEGURO:',error.stack||error.message);process.exitCode=1}
 finally{
  for(const page of pages)try{await page.goto('about:blank')}catch{}
