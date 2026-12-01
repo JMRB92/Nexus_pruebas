@@ -1543,6 +1543,82 @@
     finally{busy=false;$('btn-unirse').disabled=false;}
     return false;
   }
+  function openMatchmaking(mode){
+    if(!isPublicMode(mode)||currentCode)return;
+    ++matchmakingEpoch;++autoResumeEpoch;
+    matchMode=mode;
+    const duel=mode==='duelo';
+    $('titulo-emparejamiento').textContent=duel?'Duelo aleatorio':'Partida rápida';
+    $('explicacion-emparejamiento').textContent=duel
+      ?'Encuentra un rival y comienza automáticamente un duelo 1 contra 1 con el mazo especial.'
+      :'Se buscan entre 2 y 8 jugadores. Al entrar el segundo comienza una cuenta atrás de 60 segundos.';
+    let saved='';try{saved=localStorage.getItem('nexus.nombrePublico')||'';}catch(_){}
+    $('nombre-emparejamiento').value=saved||$('nombre-creador')?.value||'';
+    $('btn-buscar-emparejamiento').disabled=false;
+    $('btn-buscar-emparejamiento').textContent=duel?'Buscar rival':'Buscar partida';
+    $('estado-emparejamiento').textContent='';
+    showScreen('pantalla-emparejamiento');
+    $('nombre-emparejamiento').focus({preventScroll:true});
+  }
+  function cancelMatchmaking(){
+    ++matchmakingEpoch;++autoResumeEpoch;
+    matchMode=null;
+    $('btn-buscar-emparejamiento').disabled=false;
+    $('estado-emparejamiento').textContent='';
+    showScreen('pantalla-inicio');
+  }
+  async function startMatchmaking(){
+    const mode=matchMode,epoch=++matchmakingEpoch,button=$('btn-buscar-emparejamiento'),
+      status=$('estado-emparejamiento');
+    if(!isPublicMode(mode)||button.disabled)return;
+    let name;
+    try{name=Core.safeName($('nombre-emparejamiento').value);}
+    catch(e){status.textContent=e.message;return;}
+    try{localStorage.setItem('nexus.nombrePublico',name);}catch(_){}
+    button.disabled=true;
+    const stillCurrent=()=>epoch===matchmakingEpoch&&matchMode===mode;
+    try{
+      status.textContent='Buscando salas públicas disponibles…';
+      await ensureUser();
+      if(!stillCurrent())return;
+      // Únicamente leemos el índice público: nunca enumeramos salas privadas.
+      const snapshot=await db.ref(`emparejamientos/${mode}`)
+        .orderByChild('creadaEn').limitToLast(40).once('value');
+      if(!stillCurrent())return;
+      const candidates=Object.entries(snapshot.val()||{})
+        .filter(([,entry])=>entry?.modo===mode)
+        .sort((a,b)=>Number(a[1].creadaEn||0)-Number(b[1].creadaEn||0));
+      for(const [code] of candidates){
+        if(!stillCurrent())return;
+        if(!/^[A-HJ-NP-Z2-9]{6}$/.test(code))continue;
+        let found;
+        try{found=(await db.ref(`salas/${code}`).once('value')).val();}
+        catch(e){console.warn('Sala pública no legible',code,e);continue;}
+        if(!stillCurrent())return;
+        if(!Core.publicCanJoin(found,mode,serverNow()))continue;
+        status.textContent='Sala disponible. Uniéndote a la partida…';
+        const joined=await joinRoom({code,name,mode,quiet:true});
+        if(joined){
+          if(!stillCurrent())leaveRoom();
+          return;
+        }
+      }
+      if(!stillCurrent())return;
+      status.textContent='No hay salas libres. Creando una sala pública para encontrar rivales…';
+      const code=await createRoom({mode,name});
+      if(!stillCurrent()&&code&&currentCode===code){leaveRoom();return;}
+      if(!code&&stillCurrent()&&!status.textContent.includes('Firebase'))
+        status.textContent='No se pudo encontrar o crear una sala. Puedes intentarlo de nuevo.';
+    }catch(e){
+      if(!stillCurrent())return;
+      console.error('NEXUS: emparejamiento no disponible',e);
+      status.textContent=permissionDenied(e)
+        ?'El índice de partidas públicas aún no está autorizado en Firebase. Publica el apartado emparejamientos de firebase-rules.json en Realtime Database → Reglas.'
+        :`No se pudo conectar al emparejamiento: ${String(e?.message||e).slice(0,160)}`;
+    }finally{
+      if(stillCurrent())button.disabled=false;
+    }
+  }
   async function startGame() {
     say('');
     const context=captureGameContext();
