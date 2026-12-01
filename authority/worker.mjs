@@ -299,9 +299,9 @@ export class NexusRoom {
         room.rematch=room.rematch||{firstAt:now,requests:{}};
         if(!room.rematch.requests[uid])room.rematch.requests[uid]=now;
       }else if(request.method==='POST'&&action==='rematch-start'){
-        if(room.status!=='finished'||room.hostUid!==uid||
-           !room.rematch?.requests?.[uid]||now>=rematchDeadline(room))
-          error('La revancha no puede comenzar',409);
+        if(room.hostUid!==uid)error('Solo el anfitrión puede iniciar la revancha',403);
+        if(room.status!=='finished'||!room.rematch?.requests?.[uid]||
+           now>=rematchDeadline(room))error('La revancha no puede comenzar',409);
         const accepted=room.players.filter(p=>p.connected&&room.rematch.requests[p.uid]);
         if(accepted.length<2||accepted.length>8)error('Se necesitan entre 2 y 8 jugadores que acepten',409);
         room.results=Array.isArray(room.results)?room.results:[];
