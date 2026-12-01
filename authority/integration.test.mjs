@@ -196,3 +196,44 @@ test('un código privado y uno inexistente muestran exactamente el mismo resumen
  assert.deepEqual(a,{status:200,body:{available:false}});
  assert.deepEqual(a,b);
 });
+
+test('creaciones simultáneas del mismo código: solo se confirma una',async()=>{
+ const room=fixture();
+ const outcomes=await Promise.all([
+  room.req('alice','create',{name:'Alice',mode:'privada'}),
+  room.req('bob','create',{name:'Bob',mode:'privada'})
+ ]);
+ assert.deepEqual(outcomes.map(x=>x.status).sort((a,b)=>a-b),[201,409]);
+ const saved=await room.storage.get('room');
+ assert.equal(saved.players.length,1);
+ assert.ok(['alice','bob'].includes(saved.hostUid));
+});
+test('peticiones paralelas de ingreso: cada UID conserva asiento único, sin pérdidas',async()=>{
+ const room=fixture();await room.create();
+ const users=Array.from({length:7},(_,i)=>'p'+i);
+ const outcomes=await Promise.all(users.map(uid=>
+   room.req(uid,'join',{name:'Jugador '+uid})));
+ assert.ok(outcomes.every(x=>x.status===200));
+ const saved=await room.storage.get('room');
+ assert.equal(saved.players.length,8);
+ assert.equal(new Set(saved.players.map(p=>p.uid)).size,8);
+ const ninth=await room.req('extra','join',{name:'Noveno'});
+ assert.equal(ninth.status,409);
+});
+test('heartbeat concurrente no deshace una jugada ni revierte su versión',async()=>{
+ const room=fixture();await room.create('duelo');await room.join('b','Rival');
+ const start=(await room.req('host')).body;
+ assert.equal(start.status,'playing');
+ const actor=start.game.turnUid;
+ const current=(await room.req(actor)).body;
+ const card=current.game.hand.find(id=>['02','18','41','42','43','62','72','81'].includes(id));
+ if(card){
+  const [played,alive]=await Promise.all([
+   room.req(actor,'play',{type:'play',expectedVersion:0,cardId:card}),
+   room.req('b','heartbeat',{})
+  ]);
+  assert.equal(played.status,200);
+  assert.equal(alive.status,200);
+  assert.equal((await room.req('host')).body.game.version,1);
+ }
+});
