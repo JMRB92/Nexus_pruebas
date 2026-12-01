@@ -18,6 +18,7 @@ const nameA='Nexus Publico A',nameB='Nexus Publico B';
 const historic=Date.UTC(2024,5,5,11,30);
 let a=null,b=null,c=null;
 const created=[];
+const securityFailures=[];
 async function request(url,opts={}){
   const u=new URL(url);
   if(opts.token)u.searchParams.set('auth',opts.token);
@@ -117,7 +118,8 @@ try{
       console.log('AUDITORÍA 1: comprobar lectura de la mano del rival');
       try{
         const leaked=(await db(code,'juego/manos/'+a.uid,b)).data;
-        console.log('CRÍTICO / CONFIDENCIALIDAD: jugador B puede leer carta privada del jugador A:',Array.isArray(leaked)?leaked.map(x=>x.id):leaked);
+        console.error('CRÍTICO / CONFIDENCIALIDAD: jugador B puede leer la mano de A');
+        if(leaked)securityFailures.push('Las manos secretas son legibles por otros jugadores');
       }catch(e){console.log('PROTEGIDO / CONFIDENCIALIDAD: no se pudo leer carta del rival:',e.message);}
       console.log('AUDITORÍA 2: comprobar escritura fraudulenta de puntuación con sesión B');
       const current=(await db(code,'juego',b)).data;
@@ -125,24 +127,34 @@ try{
       try{
         await db(code,'juego',b,{method:'PUT',body:forged});
         const readback=(await db(code,'juego',a)).data;
-        console.log(readback?.puntos?.[b.uid]===99
-          ?'CRÍTICO / INTEGRIDAD: jugador B alteró la puntuación a 99 en Firebase'
-          :'PROTEGIDO / INTEGRIDAD: cambio fraudulento no persistió');
+        if(readback?.puntos?.[b.uid]===99){
+          console.error('CRÍTICO / INTEGRIDAD: jugador B alteró la puntuación a 99 en Firebase');
+          securityFailures.push('Firebase permite modificar puntuaciones sin validar jugadas');
+        }else console.log('PROTEGIDO / INTEGRIDAD: cambio fraudulento no persistió');
       }catch(e){console.log('PROTEGIDO / INTEGRIDAD: escritura fraudulenta denegada:',e.message);}
       console.log('AUDITORÍA 3: comprobar acceso de usuario externo a participantes');
       try{
         const players=(await db(code,'jugadores',c)).data;
-        console.log('PRIVACIDAD: usuario externo puede leer los nombres de',Object.keys(players||{}).length,'jugadores');
+        if(Object.keys(players||{}).length){
+          console.warn('PRIVACIDAD: usuario externo puede leer los nombres de los jugadores');
+          securityFailures.push('Un tercero con código de sala lee la lista de participantes');
+        }
       }catch(e){console.log('PROTEGIDO / PRIVACIDAD: no se pudieron consultar jugadores:',e.message);}
       console.log('AUDITORÍA 4: comprobar acceso de usuario externo a manos');
       try{
         const outsiderHand=(await db(code,'juego/manos/'+a.uid,c)).data;
-        console.log('CRÍTICO: usuario externo pudo leer mano:',outsiderHand);
+        console.error('CRÍTICO: un usuario externo puede leer la mano');
+        if(outsiderHand)securityFailures.push('Un tercero ajeno a la partida accede a cartas privadas');
       }catch(e){console.log('PROTEGIDO: usuario externo no puede leer mano:',e.message);}
     }
     console.log('Auditoría completada '+mode);
   }
-  console.log('ÉXITO: ambos modos se descubren, permiten entrar e iniciar con las reglas Firebase existentes');
+  if(securityFailures.length){
+    console.error('PUBLICACIÓN DEFINITIVA BLOQUEADA: '+securityFailures.length+' fallos de confidencialidad, integridad o privacidad.');
+    for(const finding of securityFailures)console.error(' - '+finding);
+    process.exitCode=1;
+  }else console.log('ÉXITO: los controles de seguridad reales han sido superados.');
+  console.log('Las salas temporales se eliminarán; nunca se modifican salas de usuarios reales.');
 }catch(error){
   console.error('FALLO DE INTEGRACIÓN:',error.message);
   process.exitCode=1;
