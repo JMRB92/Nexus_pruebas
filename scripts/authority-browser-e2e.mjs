@@ -33,7 +33,12 @@ async function setup(){
  const page=await context.newPage();
  page.on('pageerror',error=>errors.push(error.message));
  page.on('console',message=>{
-  if(message.type()==='error')errors.push('console: '+message.text());
+  if(message.type()!=='error')return;
+  const text=message.text();
+  // El navegador registra como errores HTTP los 403 y 409 que esta prueba
+  // provoca deliberadamente para verificar la protección antifraude.
+  if(/^Failed to load resource: the server responded with a status of (403|409) \((Forbidden|Conflict)\)$/.test(text))return;
+  errors.push('console: '+text);
  });
  pages.push(page);
  return page;
