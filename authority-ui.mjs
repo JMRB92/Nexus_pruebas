@@ -67,6 +67,7 @@ async function invite(){
   }catch(error){report(error,'No se pudo preparar la invitación')}
 }
 function beginRoom(next,code){
+  if(choiceCancel)choiceCancel();
   currentCode=code||next.code;
   view=next;
   pendingReentry=false;previousHandKey='';reactionKey='';lastFinalKey='';
@@ -129,14 +130,17 @@ async function beginMatch(mode){
 }
 async function send(action,...args){
   if(!currentCode)return;
+  const code=currentCode;
   await withBusy(async()=>{
-    const result=await client[action](currentCode,...args);
-    if(result?.players)beginRoom(result,currentCode);
+    const result=await client[action](code,...args);
+    if(code!==currentCode)return;
+    if(result?.players)beginRoom(result,code);
     else await refresh();
   });
 }
 async function leave(){
   ++matchEpoch;
+  if(choiceCancel)choiceCancel();
   if(currentCode&&!pendingReentry)await client.leave(currentCode).catch(error=>console.warn('Salida remota pendiente',error));
   currentCode='';view=null;pendingReentry=false;reactionKey='';previousHandKey='';
   localSet('nexus.authority.code','');
@@ -266,6 +270,7 @@ function choose(title,options){
 }
 async function playCard(id){
   if(!view||view.status!=='playing'||view.paused||view.game.turnUid!==uid)return;
+  const code=currentCode,gameVersion=view.game.version;
   const g=view.game,hand=g.hand||[];
   if(!hand.includes(id))return;
   if(hand.includes('72')&&hand.some(x=>x[0]==='5'||x[0]==='6')&&id!=='72'){
@@ -309,7 +314,9 @@ async function playCard(id){
     }
   }
   $('modal-carta').classList.add('hidden');
-  await send('play',g.version,id,command);
+  if(currentCode!==code||!view||view.status!=='playing'||
+     view.game?.version!==gameVersion||view.game?.turnUid!==uid)return;
+  await send('play',gameVersion,id,command);
 }
 function renderHand(g){
   const hand=g.hand||[],forced=hand.includes('72')&&hand.some(id=>id[0]==='5'||id[0]==='6');
@@ -375,11 +382,14 @@ function renderReaction(g){
     if(pending.defenderUid===uid){
       const button=node('button','Elegir nuevo objetivo','primary');
       button.addEventListener('click',async()=>{
+        const code=currentCode,version=g.version;
         const options=g.players.filter(p=>p.uid!==pending.attackerUid&&
           p.uid!==pending.defenderUid&&p.cardsCount>0&&!p.protected)
           .map(p=>({value:p.uid,label:p.name}));
         const chosen=options.length===1?options[0].value:await choose('Zevran: redirige el ataque',options);
-        if(chosen)await send('redirect',g.version,chosen);
+        if(chosen&&code===currentCode&&view?.game?.version===version&&
+           view.game?.pending?.defenderUid===uid)
+          await send('redirect',version,chosen);
       });
       box.appendChild(button);
     }
