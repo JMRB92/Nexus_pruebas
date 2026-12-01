@@ -231,8 +231,8 @@ export function applyGameAction(state,actorUid,command,random=secureIndex,now=Da
       const ids=[first];
       if(id==='22'){
         const possible=eligible(s,actorUid,false,ids);
-        if(possible.length){
-          assert(possible.includes(command.secondTargetUid),'Falta un segundo objetivo de Orien');
+        if(possible.length&&command.secondTargetUid!==undefined){
+          assert(possible.includes(command.secondTargetUid),'Segundo objetivo inválido de Orien');
           ids.push(command.secondTargetUid);
         }
       }

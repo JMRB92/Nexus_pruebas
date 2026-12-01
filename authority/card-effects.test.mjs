@@ -121,3 +121,11 @@ test('todos protegidos: carta dirigida se descarta sin acceder a una mano rival'
  assert.equal(next.game.playedCards[0].cardId,'21');
  assert.equal(projectForPlayer(next,'A').privatePeeks.length,0);
 });
+
+test('Orien 22 permite mirar solo un objetivo; cancelar el segundo no bloquea la jugada',()=>{
+ const s=fresh('22','14','51','62');
+ const next=play(s,'22',{targetUid:'B'});
+ assert.equal(next.version,1);
+ assert.deepEqual(projectForPlayer(next,'A').privatePeeks.map(p=>p.cardId),['51']);
+ assert.equal(projectForPlayer(next,'C').privatePeeks.length,0);
+});

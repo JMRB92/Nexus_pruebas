@@ -271,6 +271,9 @@ async function playCard(id){
   if(hand.includes('72')&&hand.some(x=>x[0]==='5'||x[0]==='6')&&id!=='72'){
     message('Debes descartar Elowen (7).',true);return;
   }
+  if(id==='72'&&!hand.some(x=>x[0]==='5'||x[0]==='6')){
+    if(!window.confirm('¿Quieres descartar Elowen voluntariamente?'))return;
+  }
   const value=Number(id[0]),command={};
   const candidates=g.players.filter(p=>p.uid!==uid&&p.cardsCount>0&&!p.protected);
   const targetOptions=(id==='01'?g.players.filter(p=>p.uid!==uid&&p.cardsCount>0):candidates)
@@ -294,7 +297,7 @@ async function playCard(id){
       if(second.length){
         const picked=second.length===1?second[0].value:await choose('Orien: segundo objetivo',second);
         if(picked)command.secondTargetUid=picked;
-        else return;
+        // Orien permite ver hasta dos: cancelar aquí conserva la primera mirada.
       }
     }
     if(value===1&&id!=='18'){
