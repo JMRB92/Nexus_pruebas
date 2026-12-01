@@ -204,16 +204,16 @@ export class NexusRoom {
         await this.schedule(room,now);
         return respond(view(room,uid),201,origin);
       }
-      if(!room||room.code!==code)error('Sala no encontrada',404);
       if(request.method==='GET'&&action==='availability'){
-        const open=publicMode(room.mode)&&room.status==='waiting'&&
-          now-room.createdAt<PUBLIC_WAIT_LIMIT_MS&&
+        const open=room&&room.code===code&&publicMode(room.mode)&&
+          room.status==='waiting'&&now-room.createdAt<PUBLIC_WAIT_LIMIT_MS&&
           room.players.some(p=>p.connected)&&room.players.length<room.maxPlayers&&
           (room.mode!=='rapida'||room.startAt===null||now<room.startAt+60000);
         return respond(open
           ?{available:true,code,mode:room.mode,count:room.players.length,maxPlayers:room.maxPlayers}
           :{available:false},200,origin);
       }
+      if(!room||room.code!==code)error('Sala no encontrada',404);
       if(request.method==='POST'&&action==='reentry-request'){
         if(room.status!=='playing'||room.reentryOpen===false||
           room.players.some(p=>p.uid===uid))error('No puedes solicitar este reingreso',403);
