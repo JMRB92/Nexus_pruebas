@@ -389,7 +389,11 @@ export class NexusRoom {
       const host=room.players.find(p=>p.uid===room.hostUid);
       if(host&&!host.connected){
         const replacement=room.players.find(p=>p.uid!==room.hostUid&&p.connected);
-        if(replacement)room.hostUid=replacement.uid;
+        if(replacement){
+          room.hostUid=replacement.uid;
+          // El anfitrión antiguo ya no debe bloquear el inicio automático.
+          room.players=room.players.filter(p=>p.uid===room.hostUid||p.connected);
+        }
       }
       if(canStart(room,now)){
         room.game=createMatch(room.players,{targetPoints:room.targetPoints,turnMs:room.turnMs},undefined,now);
