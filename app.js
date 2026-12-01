@@ -52,8 +52,8 @@
   let completedTurnKey='', completedTurnFirstSeen=0, completedTurnLastAttempt=0;
   let matchMode=null,matchmakingEpoch=0,publicStartInFlight=false;
   const publicStartAttempts=new Map(),publicHostAttempts=new Map();
-  const publicOfflineEvictions=new Set();
-  let publicCountdownInFlight='',publicClosureInFlight='';
+  const publicOfflineEvictions=new Set(),publicOfflineLastAttempt=new Map();
+  let publicCountdownInFlight='',publicClosureInFlight='',publicClosureLastAttempt=0,publicCountdownLastAttempt=0;
   const isPublicMode=mode=>Core.PUBLIC_MODES.includes(mode);
   const indexedFinals = new Set();
   const serverNow=()=>Date.now()+serverOffset;
@@ -650,8 +650,10 @@
     if(!room||room.tipoSala!=='rapida'||room.estado!=='esperando'||
        room.creadorUid!==user?.uid||Number(room.inicioRapidaEn)>0||
        Object.values(room.jugadores||{}).filter(p=>p?.conectado===true).length<2||
-       !currentCode||publicCountdownInFlight===currentCode)return;
+       !currentCode||publicCountdownInFlight===currentCode||
+       serverNow()-publicCountdownLastAttempt<5000)return;
     const code=currentCode;
+    publicCountdownLastAttempt=serverNow();
     publicCountdownInFlight=code;
     db.ref(`salas/${code}/inicioRapidaEn`).transaction(current=>
       current===null&&currentCode===code&&room?.estado==='esperando'&&room?.creadorUid===user?.uid
@@ -661,8 +663,10 @@
   }
   function closeExpiredPublicLobby(){
     if(!room||room.creadorUid!==user?.uid||!Core.publicLobbyStale(room,serverNow())||
-       !currentCode||publicClosureInFlight===currentCode)return;
+       !currentCode||publicClosureInFlight===currentCode||
+       serverNow()-publicClosureLastAttempt<6000)return;
     const code=currentCode;
+    publicClosureLastAttempt=serverNow();
     publicClosureInFlight=code;
     db.ref(`salas/${code}/estado`).transaction(value=>
       value==='esperando'?'cerrada':undefined,undefined,false
@@ -679,7 +683,8 @@
       if(!disconnected||disconnected>now||
          now-disconnected<Core.PUBLIC_DISCONNECT_GRACE_MS)continue;
       const key=`${code}/${player.uid}`;
-      if(publicOfflineEvictions.has(key))continue;
+      if(publicOfflineEvictions.has(key)||now-Number(publicOfflineLastAttempt.get(key)||0)<10000)continue;
+      publicOfflineLastAttempt.set(key,now);
       publicOfflineEvictions.add(key);
       removeOfflineLobbyPlayer(player.uid,true)
         .finally(()=>publicOfflineEvictions.delete(key));
@@ -688,8 +693,13 @@
   function updatePublicLobby(){
     if(!room||room.estado!=='esperando'||!isPublicMode(room.tipoSala)||!user||!currentCode)return;
     if(Core.publicLobbyStale(room,serverNow())){
-      $('estado-partida').textContent='La búsqueda ha caducado. Preparando el regreso al inicio…';
-      closeExpiredPublicLobby();
+      if(room.creadorUid===user.uid){
+        $('estado-partida').textContent='La búsqueda ha caducado. Cerrando sala…';
+        closeExpiredPublicLobby();
+      }else{
+        leaveRoom();
+        say('La búsqueda ha caducado. Puedes iniciar una nueva partida.');
+      }
       return;
     }
     const mode=room.tipoSala,players=Object.values(room.jugadores||{});
