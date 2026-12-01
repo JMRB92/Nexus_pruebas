@@ -1,4 +1,4 @@
-/* NEXUS v1.17 — utilidades puras. Sin Firebase ni efectos secundarios. */
+/* NEXUS v1.19 — emparejamiento público y cuenta atrás. Sin Firebase ni efectos secundarios. */
 (function (root) {
   'use strict';
   const ROOM_TTL_MS = 48 * 60 * 60 * 1000;
@@ -67,6 +67,27 @@
     game.cartaRobada = true;
     return true;
   }
+  const PUBLIC_MODES=Object.freeze(['rapida','duelo']);
+  const QUICK_COUNTDOWN_MS=60000;
+  function publicMatchDeadline(room) {
+    if(room?.tipoSala!=='rapida')return null;
+    const online=Object.values(room.jugadores||{})
+      .filter(p=>p?.conectado===true && Number(p.unidoEn)>0)
+      .sort((a,b)=>Number(a.unidoEn)-Number(b.unidoEn));
+    return online.length>=2?Number(online[1].unidoEn)+QUICK_COUNTDOWN_MS:null;
+  }
+  function publicCanJoin(room,mode,now=Date.now()) {
+    if(!PUBLIC_MODES.includes(mode)||!room||room.tipoSala!==mode||
+       room.estado!=='esperando'||expired(room.creadaEn,now)||
+       !Number(room.creadaEn)||Number(room.creadaEn)>now+15000||
+       now-Number(room.creadaEn)>900000)return false;
+    const players=Object.values(room.jugadores||{});
+    const cap=mode==='duelo'?2:MAX_PLAYERS;
+    if(players.length>=cap||room.maxJugadores!==cap||
+       !room.jugadores?.[room.creadorUid]?.conectado)return false;
+    const deadline=publicMatchDeadline(room);
+    return deadline===null||now<deadline;
+  }
   // Selección determinista de ganadores: se conserva la regla original de
   // comparación, desempate por bonificación y victoria forzada.
   function roundWinners(players, hands={}, bonusFinalUid=null, forcedWinnerUid=null){
@@ -94,5 +115,5 @@
     const normalized=safeName(value).normalize('NFKC').toLocaleLowerCase('es').replace(/\s+/g,' ');
     return Array.from(new TextEncoder().encode(normalized),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
-  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
+  root.NexusCore = Object.freeze({beginTurn,MAX_PLAYERS,PUBLIC_MODES,QUICK_COUNTDOWN_MS,publicMatchDeadline,publicCanJoin,canStartWithPlayers,turnDurationMs,nameKey,ROOM_TTL_MS,REMATCH_MS,allCardIds,twoPlayerExcluded,integerBelow,shuffle,code,cardsForPlayers,expired,rematchDeadline,shouldDelete,rematchOpen,safeName,roundWinners});
 })(typeof window !== 'undefined' ? window : globalThis);

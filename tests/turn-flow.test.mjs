@@ -103,3 +103,50 @@ test('inicio sin botón de efectos y sala con un único botón Invitar jugadores
   assert.ok(app.includes("addEventListener('click',invitePlayers)"));
   assert.ok(css.includes('#btn-invitar-jugadores.invite-button'));
 });
+
+test('emparejamiento público: solo salas abiertas con plazas y anfitrión conectado',()=>{
+  const roster=(num,connected=true)=>Object.fromEntries(
+    Array.from({length:num},(_,i)=>['u'+i,{nombre:'Jugador '+i,uid:'u'+i,conectado,unidoEn:1000+i*1000}]));
+  const now=100000;
+  const room=(mode,num)=>({tipoSala:mode,estado:'esperando',
+    creadaEn:50000,creadorUid:'u0',maxJugadores:mode==='duelo'?2:8,
+    jugadores:roster(num)});
+  assert.equal(Core.publicCanJoin(room('rapida',1),'rapida',now),true);
+  assert.equal(Core.publicCanJoin(room('rapida',7),'rapida',now),false); // espera de 60 s agotada
+  assert.equal(Core.publicCanJoin(room('duelo',1),'duelo',now),true);
+  assert.equal(Core.publicCanJoin(room('duelo',2),'duelo',now),false);
+  assert.equal(Core.publicCanJoin(room('rapida',1),'duelo',now),false);
+  const closed=room('rapida',1);closed.estado='jugando';
+  assert.equal(Core.publicCanJoin(closed,'rapida',now),false);
+  const offline=room('rapida',1);offline.jugadores.u0.conectado=false;
+  assert.equal(Core.publicCanJoin(offline,'rapida',now),false);
+});
+test('cuenta atrás rápida de 60 segundos desde el segundo participante conectado',()=>{
+ const room={tipoSala:'rapida',jugadores:{
+  host:{conectado:true,unidoEn:100000},
+  rival:{conectado:true,unidoEn:104000}}};
+ assert.equal(Core.publicMatchDeadline(room),164000);
+ room.jugadores.third={conectado:true,unidoEn:110000};
+ assert.equal(Core.publicMatchDeadline(room),164000);
+ room.jugadores.rival.conectado=false;
+ assert.equal(Core.publicMatchDeadline(room),170000);
+ room.jugadores.third.conectado=false;
+ assert.equal(Core.publicMatchDeadline(room),null);
+ assert.equal(Core.publicMatchDeadline({tipoSala:'duelo',jugadores:room.jugadores}),null);
+});
+test('la interfaz pública mantiene las salas privadas y el índice no expone las manos',()=>{
+ const html=readFileSync('index.html','utf8');
+ const app=readFileSync('app.js','utf8');
+ const rules=JSON.parse(readFileSync('firebase-rules.json','utf8')).rules;
+ assert.ok(html.includes('id="btn-partida-rapida"'));
+ assert.ok(html.includes('id="btn-duelo-aleatorio"'));
+ assert.ok(html.includes('id="pantalla-emparejamiento"'));
+ assert.ok(html.includes('id="btn-crear-partida"'));
+ assert.ok(html.includes('id="btn-unirse-partida"'));
+ assert.ok(app.includes('emparejamientos/'));
+ assert.ok(app.includes('Core.publicMatchDeadline'));
+ assert.ok(app.includes('Core.publicCanJoin'));
+ assert.ok(rules.emparejamientos.$mode.$code['.write'].includes("creadorUid"));
+ assert.ok(!JSON.stringify(rules.emparejamientos).includes('manos'));
+ assert.ok(!JSON.stringify(rules.emparejamientos).includes('mazo'));
+});

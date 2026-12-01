@@ -273,3 +273,19 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
   #btn-invitar-jugadores.invite-button{width:100%;min-width:0}
   .invite-help{text-align:left}
 }
+
+/* NEXUS v1.19: acceso público simple, sin exponer partidas privadas. */
+#pantalla-inicio .home-match-actions{order:4;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:min(100%,560px);margin:24px auto 0}
+#pantalla-inicio .home-match-actions button{min-height:60px;font-size:16px;border-radius:12px}
+#pantalla-inicio #btn-duelo-aleatorio{border:1px solid #6b95d9;background:#152947;color:#e3efff}
+#pantalla-inicio .home-actions{order:5;margin-top:12px}
+#pantalla-inicio .home-help{order:6}
+.match-panel{max-width:560px!important}
+.match-panel #estado-emparejamiento:not(:empty){padding:12px;border:1px solid #715b38;border-radius:9px;background:#282116;font-weight:650}
+.public-lobby-type{font-size:13px;font-weight:750;color:#c5ddff;letter-spacing:.3px;margin:6px 0}
+#pantalla-lobby.is-public #btn-iniciar-partida{display:none!important}
+#pantalla-lobby.is-public #estado-partida{font-size:14px;color:#dfeafa;font-weight:700}
+@media(max-width:600px){
+  #pantalla-inicio .home-match-actions{grid-template-columns:1fr;margin-top:16px}
+  #pantalla-inicio .home-match-actions button{min-height:52px}
+}
