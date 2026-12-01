@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import {webcrypto} from 'node:crypto';
 const source=readFileSync('nexus-core.js','utf8');
-const sandbox={window:{},TextEncoder,crypto:globalThis.crypto};
+const sandbox={window:{crypto:webcrypto},TextEncoder,crypto:webcrypto};
 vm.runInNewContext(source,sandbox);
 const Core=sandbox.window.NexusCore;
 const make=(cards=['A','B'])=>({estado:'jugando',turnoUid:'u1',
@@ -262,11 +263,11 @@ test('desempates y bonificación final con ganador forzoso',()=>{
  const players=[{uid:'a'},{uid:'b'},{uid:'c'}];
  const hands={a:[{value:4,id:'42'}],b:[{value:5,id:'51'}],c:[]};
  const standard=Core.roundWinners(players,hands);
- assert.deepEqual(standard.winners.map(x=>x.uid),['b']);
+ assert.deepEqual(Array.from(standard.winners,x=>x.uid),['b']);
  const tie=Core.roundWinners(players,hands,'a');
- assert.deepEqual(tie.winners.map(x=>x.uid),['a','b']);
+ assert.deepEqual(Array.from(tie.winners,x=>x.uid),['a','b']);
  const forced=Core.roundWinners(players,hands,'a','b');
- assert.deepEqual(forced.winners.map(x=>x.uid),['b']);
+ assert.deepEqual(Array.from(forced.winners,x=>x.uid),['b']);
 });
 test('normalización de nombres y límite de caracteres',()=>{
  assert.equal(Core.nameKey('  ÁLEX  '),Core.nameKey('A\u0301lex'));
