@@ -56,7 +56,9 @@ try{
  }));
  const state=(await db('',host)).data;
  assert(Object.keys(state?.jugadores||{}).length===8,'No hay 8 jugadores');
- assert(Object.keys(state?.asientos||{}).length===8,'No hay 8 plazas reservadas');
+ const seats=Object.values(state?.asientos||{}).filter(x=>x&&x.uid);
+ assert(seats.length===8,'No hay 8 plazas reservadas válidas: '+seats.length);
+ assert(new Set(seats.map(x=>x.uid)).size===8,'Dos jugadores comparten la misma plaza');
  assert(Core.canStartWithPlayers(state.jugadores),'La partida no es iniciable con ocho personas');
  console.log('4/7 Intentando entrada prohibida del noveno');
  const outsider=accounts[8];let deniedSeat=false,deniedPlayer=false;
