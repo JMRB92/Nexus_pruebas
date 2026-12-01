@@ -19,7 +19,9 @@ export class NexusAuthorityClient {
       'La dirección del servidor no debe incluir credenciales');
     this.endpoint=base.href.replace(/\/$/,'');
     this.getIdToken=getIdToken;
-    this.fetcher=fetcher;
+    // Native browser fetch rejects being invoked with this=NexusAuthorityClient.
+    // Use a lexical call so it keeps the proper global receiver.
+    this.fetcher=(...args)=>fetcher(...args);
   }
   async request(code,method,action='',body){
     assert(codePattern.test(code),'Código de sala no válido');
