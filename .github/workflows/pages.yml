@@ -34,6 +34,23 @@ jobs:
           python3 -m json.tool firebase-rules.json >/dev/null
           python3 -m json.tool manifest.webmanifest >/dev/null
           test "$(find assets/cartas -maxdepth 1 -type f -name '*.jpg' | wc -l)" -eq 27
+      - name: Preparar modo seguro de pruebas sin secretos
+        env:
+          NEXUS_AUTHORITY_URL: ${{ vars.NEXUS_AUTHORITY_URL }}
+          NEXUS_REQUIRE_AUTHORITY: ${{ vars.NEXUS_REQUIRE_AUTHORITY }}
+        run: |
+          node scripts/prepare-authority-config.mjs
+          node --check authority-config.js
+          if [ -n "$NEXUS_AUTHORITY_URL" ]; then
+            echo "Comprobando CORS de la autoridad HTTPS antes de publicar pruebas"
+            status=$(curl --connect-timeout 8 --max-time 15 -sS -o /dev/null -w '%{http_code}' \
+              -X OPTIONS -H 'Origin: https://jmrb92.github.io' \
+              -H 'Access-Control-Request-Method: GET' "$NEXUS_AUTHORITY_URL/rooms/ABC234")
+            if [ "$status" != "204" ]; then
+              echo "::error::El servidor autoritativo no respondió a OPTIONS con 204; no se publica una configuración rota."
+              exit 1
+            fi
+          fi
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
         with:
