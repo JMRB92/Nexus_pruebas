@@ -236,7 +236,9 @@ export function applyGameAction(state,actorUid,command,random=secureIndex,now=Da
           ids.push(command.secondTargetUid);
         }
       }
-      g.privatePeeks[actorUid]=ids.map(id=>({targetUid:id,cardId:g.hands[id][0]}));
+      g.privatePeeks[actorUid]=ids.map(id=>({
+        targetUid:id,cardId:g.hands[id][0],observedVersion:s.version+1
+      }));
     }
   }else if(v===3||id==='71'){
     const selected=target(),rule=id==='71'?'higher':(id==='33'?command.rule:'lower');

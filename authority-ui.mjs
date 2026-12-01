@@ -21,7 +21,7 @@ const clock=ms=>{
 const localSet=(key,value)=>{try{localStorage.setItem(key,value)}catch{}};
 const localGet=key=>{try{return localStorage.getItem(key)}catch{return null}};
 let client=null,auth=null,uid='',currentCode='',view=null,matchMode='',matchEpoch=0;
-let working=false,polling=false,pendingReentry=false,previousHandKey='',reactionKey='',lastFinalKey='';
+let working=false,polling=false,pendingReentry=false,previousHandKey='',reactionKey='',lastFinalKey='',lastPeekKey='';
 let toastTimer=null,choiceCancel=null,initializationComplete=false;
 function message(text,error=false){
   const host=$('mensaje-global');if(!host)return;
@@ -70,7 +70,7 @@ function beginRoom(next,code){
   if(choiceCancel)choiceCancel();
   currentCode=code||next.code;
   view=next;
-  pendingReentry=false;previousHandKey='';reactionKey='';lastFinalKey='';
+  pendingReentry=false;previousHandKey='';reactionKey='';lastFinalKey='';lastPeekKey='';
   localSet('nexus.authority.code',currentCode);
   render();
 }
@@ -142,7 +142,8 @@ async function leave(){
   ++matchEpoch;
   if(choiceCancel)choiceCancel();
   if(currentCode&&!pendingReentry)await client.leave(currentCode).catch(error=>console.warn('Salida remota pendiente',error));
-  currentCode='';view=null;pendingReentry=false;reactionKey='';previousHandKey='';
+  currentCode='';view=null;pendingReentry=false;reactionKey='';previousHandKey='';lastPeekKey='';
+  $('modal-mirada-privada')?.classList.add('hidden');
   localSet('nexus.authority.code','');
   $('modal-carta')?.classList.add('hidden');
   $('pantalla-final')?.classList.add('hidden');
@@ -397,6 +398,42 @@ function renderReaction(g){
   const counter=box.querySelector('[data-reaction-clock]');
   if(counter)counter.textContent='Tiempo para responder: '+clock(pending.expiresAt-Date.now());
 }
+function renderPrivatePeeks(g){
+  const reveals=Array.isArray(g.privatePeeks)?g.privatePeeks:[];
+  if(!reveals.length)return;
+  const key=JSON.stringify([currentCode,view.number,g.round,reveals]);
+  if(key===lastPeekKey)return;
+  lastPeekKey=key;
+  let modal=$('modal-mirada-privada');
+  if(!modal){
+    modal=node('div',null,'private-peek-overlay');
+    modal.id='modal-mirada-privada';
+    modal.setAttribute('role','dialog');
+    modal.setAttribute('aria-modal','true');
+    modal.setAttribute('aria-label','Consulta privada de cartas');
+    document.body.appendChild(modal);
+  }
+  modal.replaceChildren();modal.classList.remove('hidden');
+  const panel=node('div',null,'private-peek-panel');
+  const title=node('h2','Consulta privada');
+  const note=node('p','Solo tú puedes ver las cartas que has consultado.');
+  const close=node('button','Cerrar','secondary');
+  close.type='button';
+  close.addEventListener('click',()=>modal.classList.add('hidden'));
+  panel.append(title,note);
+  for(const entry of reveals){
+    const player=g.players.find(p=>p.uid===entry.targetUid);
+    if(!CARD_IDS.includes(entry.cardId))continue;
+    const card=cardPresentation(entry.cardId);
+    const line=node('div',null,'private-peek-cards');
+    const label=node('p',(player?.name||'Jugador')+': '+card.name);
+    const img=node('img');img.src=card.image;img.alt=card.name;img.loading='lazy';
+    img.onerror=()=>{img.remove();line.append(node('p',card.effect))};
+    line.append(label,img);panel.appendChild(line);
+  }
+  panel.appendChild(close);modal.appendChild(panel);
+  close.focus({preventScroll:true});
+}
 function renderHistory(g){
   const played=$('cartas-jugadas');played.replaceChildren();
   (g.playedCards||[]).slice(-10).reverse().forEach(entry=>{
@@ -437,6 +474,7 @@ function renderGame(){
     people.appendChild(card);
   });
   renderHand(g);renderHistory(g);renderRoundCounter(g);renderReaction(g);renderTimer();
+  renderPrivatePeeks(g);
   renderReentry();
   const host=view.hostUid===uid;
   const pause=$('btn-pausar');

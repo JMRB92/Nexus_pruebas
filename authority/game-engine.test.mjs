@@ -90,3 +90,14 @@ test('turno agotado lo resuelve el motor, no el navegador',()=>{
  const timed=applyTimeout(s,rng,61000);
  assert.equal(timed.version,1);
 });
+
+test('consulta privada transporta versión única y se oculta a otros usuarios',()=>{
+ const s=fresh(),uid=s.game.turnUid,target=s.players.find(p=>p.uid!==uid).uid;
+ s.game.hands[uid]=['14','21'];s.game.hands[target]=['51'];
+ const updated=applyGameAction(s,uid,{type:'play',expectedVersion:0,cardId:'21',targetUid:target},rng,1100);
+ const actor=projectForPlayer(updated,uid);
+ const rival=projectForPlayer(updated,target);
+ assert.equal(actor.privatePeeks[0].observedVersion,1);
+ assert.equal(actor.privatePeeks[0].cardId,'51');
+ assert.equal(rival.privatePeeks.length,0);
+});
