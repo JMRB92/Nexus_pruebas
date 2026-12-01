@@ -45,7 +45,7 @@ function setTurn(s,uid,now){
 function startRound(s,random,now){
   const cards=shuffle(deckForPlayers(s.players.length),random);
   const g=s.game;
-  g.deck=cards;g.burned=cards.pop();g.hands={};g.playedCards=[];g.history=[];
+  g.deck=cards;g.burned=cards.pop();g.hands={};g.playedCards=[];g.history=Array.isArray(g.history)?g.history:[];
   g.protected={};g.finalBonusUid=null;g.bets={};g.forcedWinnerUid=null;
   g.pending=null;g.privatePeeks={};
   s.players.forEach(p=>{g.hands[p.uid]=[cards.pop()]});
@@ -66,7 +66,7 @@ export function createMatch(players,options={},random=secureIndex,now=Date.now()
     players:players.map(p=>({uid:p.uid,name:p.name,connected:p.connected!==false,score:0})),
     game:{round:1,deck:[],burned:null,hands:{},playedCards:[],history:[],
       protected:{},bets:{},privatePeeks:{},finalBonusUid:null,forcedWinnerUid:null,
-      turnUid:null,drawn:false,played:false,pending:null,turnStartedAt:now}
+      turnUid:null,drawn:false,played:false,pending:null,paused:false,turnStartedAt:now}
   };
   startRound(s,random,now);return s;
 }
@@ -86,7 +86,7 @@ export function projectForPlayer(state,uid){
       protected:!!g.protected[p.uid]
     })),
     playedCards:g.playedCards.map(p=>({uid:p.uid,cardId:p.cardId})),
-    recentEvents:g.history.slice(-10),
+    recentEvents:g.history.slice(-10),history:g.history.slice(-250),
     hand:[...(g.hands[uid]||[])],
     privatePeeks:(g.privatePeeks[uid]||[]).map(p=>({...p}))
   };
@@ -179,6 +179,8 @@ export function applyGameAction(state,actorUid,command,random=secureIndex,now=Da
   assert(command.expectedVersion===state.version,'La acción está desactualizada');
   const s=structuredClone(state),g=s.game;
   if(command.type==='redirect'){
+    assert(!g.paused,'La partida está pausada');
+    assert(g.pending?.expiresAt>now,'La respuesta de Zevran ha caducado');
     assert(g.pending?.defenderUid===actorUid,'Solo el defensor responde a Zevran');
     const chosen=targetFor(s,g.pending.attackerUid,command.targetUid,false,[g.pending.defenderUid]);
     assert(chosen!==null,'No hay objetivo alternativo');
@@ -188,6 +190,7 @@ export function applyGameAction(state,actorUid,command,random=secureIndex,now=Da
   }
   assert(command.type==='play','Solo se aceptan jugadas o respuestas especiales');
   assert(!g.pending,'Hay una reacción de Zevran pendiente');
+  assert(!g.paused,'La partida está pausada');
   assert(g.turnUid===actorUid&&g.drawn&&!g.played,'No es tu turno o la carta ya está jugada');
   if(s.turnMs>0)assert(now-g.turnStartedAt<=s.turnMs,'El tiempo del turno ha terminado');
   const hand=g.hands[actorUid];

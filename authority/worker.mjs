@@ -103,7 +103,7 @@ function view(room,uid){
   const basic={code:room.code,status:room.status,mode:room.mode,hostUid:room.hostUid,
     maxPlayers:room.maxPlayers,createdAt:room.createdAt,startAt:room.startAt,
     number:room.number||1,turnMs:room.turnMs,targetPoints:room.targetPoints,
-    reentryOpen:room.reentryOpen!==false,
+    reentryOpen:room.reentryOpen!==false,paused:!!room.paused,
     players:room.players.map(p=>({uid:p.uid,name:p.name,connected:p.connected}))};
   if(room.rematch){
     basic.rematch={firstAt:room.rematch.firstAt,deadline:rematchDeadline(room),
@@ -151,9 +151,10 @@ export class NexusRoom {
     }
     if(room.status==='playing'){
       const deadlines=[];
-      if(!room.paused&&room.turnMs>0&&room.game?.status==='playing'){
+      if(!room.paused&&room.game?.status==='playing'){
         const g=room.game.game;
-        deadlines.push(g.pending?.expiresAt||g.turnStartedAt+room.turnMs);
+        if(g.pending)deadlines.push(g.pending.expiresAt);
+        else if(room.turnMs>0)deadlines.push(g.turnStartedAt+room.turnMs);
       }
       for(const request of Object.values(room.reentryRequests||{}))
         if(request.status==='pending')deadlines.push(request.expiresAt);
@@ -170,7 +171,12 @@ export class NexusRoom {
       let room=await this.ctx.storage.get('room'),now=Date.now(),data={};
       if(request.method!=='GET')data=await parseBody(request);
       if(request.method==='POST'&&action==='create'){
-        if(room)error('La sala ya existe',409);
+        if(room){
+          const expired=now-room.createdAt>=
+            (publicMode(room.mode)?PUBLIC_WAIT_LIMIT_MS:ROOM_WAIT_LIMIT_MS);
+          if(room.status==='closed'&&expired)room=null;
+          else error('La sala ya existe',409);
+        }
         const mode=data.mode||'privada',name=data.name;
         if(!allowedMode(mode)||!acceptableName(name))error('Datos de sala inválidos');
         if(Object.keys(data).some(k=>!['mode','name','targetPoints','turnMs'].includes(k)))
@@ -315,10 +321,10 @@ export class NexusRoom {
         if(room.hostUid!==uid||room.mode!=='privada'||room.status!=='playing')
           error('Solo el anfitrión privado puede pausar',403);
         if(typeof data.paused!=='boolean'||Object.keys(data).length!==1)error('Estado de pausa inválido');
-        if(data.paused&&!room.paused){room.paused=true;room.pausedAt=now;}
+        if(data.paused&&!room.paused){room.paused=true;room.pausedAt=now;room.game.game.paused=true;}
         else if(!data.paused&&room.paused){
           const elapsed=now-room.pausedAt;
-          room.paused=false;room.pausedAt=null;
+          room.paused=false;room.pausedAt=null;room.game.game.paused=false;
           room.game.game.turnStartedAt+=elapsed;
           if(room.game.game.pending)room.game.game.pending.expiresAt+=elapsed;
         }
@@ -380,9 +386,10 @@ export class NexusRoom {
     if(room.status==='playing'){
       for(const request of Object.values(room.reentryRequests||{}))
         if(request.status==='pending'&&request.expiresAt<=now)request.status='expired';
-      if(!room.paused&&room.game?.status==='playing'&&room.turnMs>0){
+      if(!room.paused&&room.game?.status==='playing'){
         const game=room.game;
-        const due=game.game.pending?.expiresAt||game.game.turnStartedAt+room.turnMs;
+        const due=game.game.pending?.expiresAt||
+          (room.turnMs>0?game.game.turnStartedAt+room.turnMs:Infinity);
         if(now>=due){
           room.game=applyTimeout(game,undefined,now);
           room.status=room.game.status;
