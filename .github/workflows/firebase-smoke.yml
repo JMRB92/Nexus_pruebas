@@ -1,0 +1,20 @@
+name: Verificar Firebase — NEXUS pruebas
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/firebase-smoke.mjs
+      - .github/workflows/firebase-smoke.yml
+permissions:
+  contents: read
+jobs:
+  verify-firebase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obtener contenido de NEXUS pruebas
+        uses: actions/checkout@v4
+      - name: Comprobar sintaxis
+        run: node --check scripts/firebase-smoke.mjs
+      - name: Probar entrada de dos usuarios reales en Firebase
+        run: node scripts/firebase-smoke.mjs
