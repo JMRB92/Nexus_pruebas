@@ -82,7 +82,7 @@ test('Zevran: solo el defensor responde, expiración y redirección real',()=>{
   type:'redirect',expectedVersion:1,targetUid:'u2'
  },random,1200);
  assert.equal(b.game.pending,null);
- assert.equal(b.game.hands.u2.length,0); // se elimina la carta menor o mayor según regla
+ assert.equal(b.game.hands.u0.length,0); // regla «menor»: cae el atacante de valor 1
  assert.equal(b.version,2);
 });
 test('Zevran sin reloj de turno sigue expirando de manera autónoma',()=>{
@@ -108,8 +108,9 @@ test('se conserva el historial acumulado al avanzar a una nueva ronda',()=>{
 });
 test('las elecciones no autorizadas no mutan el estado original',()=>{
  const state=createMatch(users(4),{targetPoints:4},random,1000);
- const first=structuredClone(state);
  const actor=state.game.turnUid;
+ state.game.hands[actor]=['11','41'];
+ const first=structuredClone(state);
  const stranger='unknown';
  const other=state.players.find(p=>p.uid!==actor);
  const malformed=[
