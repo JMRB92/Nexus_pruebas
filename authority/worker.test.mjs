@@ -87,10 +87,12 @@ test('un heartbeat no puede prorrogar el cronómetro ya iniciado',async()=>{
  const roomState=await r.ctx.storage.get('room');
  const deadline=roomState.game.game.turnStartedAt+roomState.turnMs;
  const previous=await r.ctx.storage.get('alarm');
- assert.equal(previous,deadline);
+ assert.ok(previous<=deadline); // la alarma de presencia puede dispararse antes
  assert.equal((await ask(r,'a','POST','heartbeat')).status,200);
  const after=await r.ctx.storage.get('alarm');
- assert.equal(after,deadline);
+ assert.ok(after<=deadline);
+ const unchanged=await r.ctx.storage.get('room');
+ assert.equal(unchanged.game.game.turnStartedAt+unchanged.turnMs,deadline);
 });
 test('la hora de inicio público se conserva aunque se reciba heartbeat',async()=>{
  const r=room();
