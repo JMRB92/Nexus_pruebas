@@ -1,0 +1,23 @@
+name: E2E navegadores reales — NEXUS pruebas
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/browser-e2e.mjs
+      - .github/workflows/browser-e2e.yml
+permissions:
+  contents: read
+jobs:
+  browser-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar navegador de prueba
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Comprobar script
+        run: node --check scripts/browser-e2e.mjs
+      - name: Verificar dos navegadores con Firebase real
+        run: node scripts/browser-e2e.mjs
