@@ -87,3 +87,19 @@ test('temporizadores de 1 y 2 minutos y compatibilidad antigua',()=>{
   assert.ok(app.includes('Core.turnDurationMs(g.duracionTurnoMs)'));
   assert.equal(app.includes('g.tiempoRestanteMs=120000'),false);
 });
+
+test('inicio sin botón de efectos y sala con un único botón Invitar jugadores',()=>{
+  const html=readFileSync('index.html','utf8');
+  const app=readFileSync('app.js','utf8');
+  const css=readFileSync('styles.css','utf8');
+  assert.equal(html.includes('id="btn-animaciones-inicio"'),false);
+  assert.ok(html.includes('id="btn-animaciones-juego"'));
+  assert.ok(html.includes('id="btn-invitar-jugadores"'));
+  assert.ok(!html.includes('id="btn-copiar-codigo"'));
+  assert.ok(!html.includes('id="btn-copiar-enlace"'));
+  assert.ok(html.includes('id="aviso-invitacion"'));
+  assert.ok(app.includes("url.searchParams.set('sala',code)"));
+  assert.ok(app.includes("navigator.clipboard.writeText(url)"));
+  assert.ok(app.includes("addEventListener('click',invitePlayers)"));
+  assert.ok(css.includes('#btn-invitar-jugadores.invite-button'));
+});

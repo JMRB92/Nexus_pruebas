@@ -252,3 +252,24 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
   #pantalla-juego{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
   .message-toast{bottom:calc(14px + env(safe-area-inset-bottom,0px))}
 }
+
+/* NEXUS v1.18: una sola invitación destacada en la sala de espera. */
+#btn-invitar-jugadores.invite-button{
+  min-height:51px;min-width:220px;
+  padding:13px 20px;
+  border:1px solid #e7c98e;
+  border-radius:11px;
+  background:linear-gradient(135deg,#e4c27a,#b98d43);
+  color:#17120d;
+  font-size:15px;
+  box-shadow:0 6px 24px #d4ae5540;
+}
+#btn-invitar-jugadores.invite-button:focus-visible{
+  outline:3px solid #ffe6a3;outline-offset:3px;
+}
+.invite-help{margin:8px 0 16px;text-align:right;font-size:12px}
+@media(max-width:600px){
+  .code-card .code-actions{width:100%;margin-top:0}
+  #btn-invitar-jugadores.invite-button{width:100%;min-width:0}
+  .invite-help{text-align:left}
+}

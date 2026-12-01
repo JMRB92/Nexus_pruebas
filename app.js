@@ -1,4 +1,4 @@
-/* NEXUS v1.17 — sala abierta para 2–8 y reloj de 1–2 minutos.
+/* NEXUS v1.18 — invitaciones por enlace y portada simplificada.
    Firebase Spark + GitHub Pages. La lógica del navegador NO es antifraude total. */
 (() => {
   "use strict";
@@ -81,7 +81,7 @@
   }
   function applyMotion(){
     document.documentElement.dataset.motion=motionPref?'reduce':'normal';
-    ['btn-animaciones-inicio','btn-animaciones-juego'].forEach(id=>{
+    ['btn-animaciones-juego'].forEach(id=>{
       const button=$(id);if(!button)return;
       button.textContent=motionPref?'Animaciones desactivadas':'Animaciones activadas';
       button.title='Controla las transiciones de cartas, avisos e indicador de turno. No afecta a las habilidades ni a las reglas.';
@@ -1070,8 +1070,34 @@
       if(isGameContextCurrent(context))say(result.snapshot.val()?'Se han abierto los reingresos.':'Se han cerrado los reingresos.');
     }catch(e){if(isGameContextCurrent(context))fail('No se pudo cambiar el acceso de reingreso',e);}
   }
-  function roomInviteUrl() { return `${window.location.origin}${window.location.pathname}?sala=${encodeURIComponent($('codigo-sala')?.textContent||currentCode||'')}`; }
-  async function copyText(text, success) { try{await navigator.clipboard.writeText(text);say(success);}catch(_){window.prompt('Copia el texto:',text);} }
+  function roomInviteUrl() {
+    // Solo se invita a la sala activa: no copiar el texto de un panel
+    // vacío ni reutilizar códigos de salas abandonadas.
+    const code=String(currentCode||room?.codigo||'').toUpperCase();
+    if(!/^[A-HJ-NP-Z2-9]{6}$/.test(code))
+      throw new Error('No hay una sala válida para invitar jugadores.');
+    const url=new URL(window.location.pathname,window.location.origin);
+    url.searchParams.set('sala',code);
+    return url.href;
+  }
+  async function invitePlayers(){
+    const button=$('btn-invitar-jugadores');
+    if(button?.disabled)return;
+    try{
+      const url=roomInviteUrl();
+      if(button)button.disabled=true;
+      try{
+        await navigator.clipboard.writeText(url);
+        say('Enlace completo copiado. Compártelo con tus amigos: solo tendrán que escribir su nombre.');
+      }catch(error){
+        // El portapapeles puede estar deshabilitado por permisos del navegador.
+        // No afirmar que se copió cuando hubo un error real.
+        window.prompt('Copia este enlace para invitar a tus amigos:',url);
+        say('El navegador no permitió copiar automáticamente. Selecciona y copia el enlace mostrado.');
+      }
+    }catch(error){fail('No se pudo preparar la invitación',error);}
+    finally{if(button)button.disabled=false;}
+  }
 
   function showHandCardActions(index) {
     const game=room?.juego, mine=(game?.manos||{})[user?.uid]||[], card=mine[index];
@@ -2024,7 +2050,6 @@
   }
   function wire() {
     setupModalKeyboard();
-    $('btn-animaciones-inicio')?.addEventListener('click',toggleMotion);
     $('btn-animaciones-juego')?.addEventListener('click',toggleMotion);
     ['btn-asumir-anfitrion-lobby','btn-asumir-anfitrion-juego'].forEach(id=>$(id)?.addEventListener('click',assumeHost));
     $("cerrar-modal-carta")?.addEventListener("click",closeCardModal);
@@ -2055,10 +2080,9 @@
     $("btn-generar-partida").addEventListener("click",createRoom); $("btn-pausar")?.addEventListener("click",togglePause);
     $("btn-unirse").addEventListener("click",joinRoom);
     $("codigo-partida").addEventListener("input",e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);});
-    $("btn-copiar-codigo").addEventListener("click",async()=>{const code=$("codigo-sala").textContent;await copyText(code,"Código copiado: "+code);});
-    $("btn-copiar-enlace")?.addEventListener("click",()=>copyText(roomInviteUrl(),"Enlace de invitación copiado. Compártelo para que solo tengan que escribir su nombre."));
+    $('btn-invitar-jugadores')?.addEventListener('click',invitePlayers);
     $("btn-reingreso")?.addEventListener("click",toggleReentry);
-    const invitedCode=new URLSearchParams(window.location.search).get('sala');if(invitedCode&&/^[A-HJ-NP-Z2-9]{6}$/i.test(invitedCode)){$('codigo-partida').value=invitedCode.toUpperCase();showScreen('pantalla-unirse');window.setTimeout(()=>$('nombre-jugador')?.focus(),0);}
+    const invitedCode=new URLSearchParams(window.location.search).get('sala');if(invitedCode&&/^[A-HJ-NP-Z2-9]{6}$/i.test(invitedCode)){$('codigo-partida').value=invitedCode.toUpperCase();$('aviso-invitacion')?.classList.remove('hidden');showScreen('pantalla-unirse');window.setTimeout(()=>$('nombre-jugador')?.focus(),0);}
     $("btn-salir-sala").addEventListener("click",()=>{if(window.confirm("¿Quieres salir de esta sala?"))leaveRoom();});
     $("btn-salir-juego").addEventListener("click",()=>{if(window.confirm("¿Salir de la partida? Podrás volver con el mismo navegador si la sala sigue disponible."))leaveRoom();});
     $("btn-iniciar-partida").addEventListener("click",startGame);
