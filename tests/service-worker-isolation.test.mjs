@@ -31,6 +31,7 @@ test('browser-local state is namespaced to this NEXUS environment', () => {
 });
 
 test('NEXUS pruebas uses a named Firebase app for separate auth persistence', () => {
-  assert.match(app, /firebase\.initializeApp\(config,'NEXUS-PRUEBAS'\)/);
+  assert.match(app, /const appName='NEXUS-PRUEBAS'/);
+  assert.match(app, /firebaseApp=firebase\.apps\.find\(app=>app\.name===appName\)\|\|firebase\.initializeApp\(config,appName\)/);
   assert.match(app, /auth=firebaseApp\.auth\(\); db=firebaseApp\.database\(\)/);
 });
