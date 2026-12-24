@@ -2389,8 +2389,9 @@
   function boot() {
     try {
       if(!window.firebase || !config) throw new Error("No se han cargado los scripts o la configuración de Firebase.");
-      if(!firebase.apps.length) firebase.initializeApp(config);
-      auth=firebase.auth(); db=firebase.database();
+      const appName='NEXUS-PRUEBAS';
+      const firebaseApp=firebase.apps.find(app=>app.name===appName)||firebase.initializeApp(config,appName);
+      auth=firebaseApp.auth(); db=firebaseApp.database();
       db.ref('.info/serverTimeOffset').on('value',snap=>{serverOffset=Number(snap.val()||0);});
       db.ref('.info/connected').on('value',snap=>{
         const connected=snap.val();
