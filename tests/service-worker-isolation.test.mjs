@@ -26,7 +26,6 @@ test('reads resources through a named cache', () => {
 });
 
 test('browser-local state is namespaced to this NEXUS environment', () => {
-  assert.match(app, /const STORAGE_PREFIX='nexus\\.test\\.'/);
-  assert.doesNotMatch(app, /localStorage\\.(?:getItem|setItem|removeItem)\\(['"`]nexus\\./);
-  assert.doesNotMatch(app, /localStorage\\.(?:getItem|setItem|removeItem)\\(\\`nexus\\./);
+  assert.match(app, /const STORAGE_PREFIX='nexus\.test\.'/);
+  assert.doesNotMatch(app, /localStorage\.(?:getItem|setItem|removeItem)\((?:'|"|`)nexus\./);
 });
